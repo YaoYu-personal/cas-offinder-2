@@ -1,0 +1,394 @@
+"""Search backends for the Cas-OFFinder web app.
+
+Two backends are provided:
+
+* ``run_binary``  -- shells out to the compiled Cas-OFFinder 2.4 executable.
+                     This is the real thing: OpenCL accelerated, genome scale.
+* ``run_python``  -- a pure-Python fallback that implements the same search
+                     (IUPAC pattern, both strands, mismatch count) so the UI
+                     is usable before the binary is built. Small genomes only.
+
+Both return the same list of dicts so the front end does not care which ran.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+# ---------------------------------------------------------------- IUPAC ----
+
+IUPAC = {
+    "A": "A", "C": "C", "G": "G", "T": "T",
+    "R": "AG", "Y": "CT", "S": "CG", "W": "AT", "K": "GT", "M": "AC",
+    "B": "CGT", "D": "AGT", "H": "ACT", "V": "ACG", "N": "ACGT",
+}
+
+COMPLEMENT = {
+    "A": "T", "C": "G", "G": "C", "T": "A", "N": "N",
+    "R": "Y", "Y": "R", "S": "S", "W": "W", "K": "M", "M": "K",
+    "B": "V", "V": "B", "D": "H", "H": "D",
+}
+
+
+def revcomp(seq):
+    return "".join(COMPLEMENT.get(c, "N") for c in reversed(seq.upper()))
+
+
+def valid_pattern(seq):
+    return bool(seq) and all(c in IUPAC for c in seq.upper())
+
+
+# ------------------------------------------------------------ input file ----
+
+def build_input_file(genome_path, pattern, queries):
+    """Compose a Cas-OFFinder 2.4 input file.
+
+    queries: list of (sequence, max_mismatches)
+    """
+    lines = [genome_path, pattern.upper()]
+    for seq, mm in queries:
+        lines.append("%s %d" % (seq.upper(), int(mm)))
+    return "\n".join(lines) + "\n"
+
+
+def parse_output(text, pattern_len):
+    """Parse Cas-OFFinder's tab separated output into dicts."""
+    hits = []
+    for line in text.splitlines():
+        line = line.rstrip("\n")
+        if not line.strip():
+            continue
+        cols = re.split(r"\t+|\s{2,}| +", line.strip())
+        if len(cols) < 6:
+            continue
+        query, chrom, pos, matched, strand, mm = cols[:6]
+        try:
+            pos = int(pos)
+            mm = int(mm)
+        except ValueError:
+            continue
+        hits.append({
+            "query": query,
+            "chrom": chrom,
+            "position": pos,
+            "sequence": matched,
+            "strand": strand,
+            "mismatches": mm,
+            # lowercase letters mark mismatched bases in Cas-OFFinder output
+            "mismatch_positions": [i for i, c in enumerate(matched) if c.islower()],
+        })
+    return hits
+
+
+# -------------------------------------------------------- binary backend ----
+
+def find_binary(explicit=None):
+    """Locate a cas-offinder executable. Returns a path or None."""
+    candidates = []
+    if explicit:
+        candidates.append(explicit)
+    env = os.environ.get("CASOFFINDER_BIN")
+    if env:
+        candidates.append(env)
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    parent = os.path.dirname(here)
+    names = ["cas-offinder", "cas-offinder.exe"]
+    for root in (here, parent, os.path.join(parent, "build"),
+                 os.path.join(parent, "build", "Release")):
+        for name in names:
+            candidates.append(os.path.join(root, name))
+
+    for path in candidates:
+        if path and os.path.isfile(path) and os.access(path, os.X_OK | os.F_OK):
+            return path
+
+    # last resort: PATH
+    from shutil import which
+    for name in names:
+        found = which(name)
+        if found:
+            return found
+    return None
+
+
+def list_devices(binary):
+    """Run the binary with no arguments to get its device list + version."""
+    try:
+        proc = subprocess.run([binary], capture_output=True, text=True, timeout=60)
+    except Exception as exc:  # pragma: no cover - environment dependent
+        return {"ok": False, "error": str(exc)}
+    text = (proc.stdout or "") + (proc.stderr or "")
+    version = None
+    m = re.search(r"Cas-OFFinder\s+v([0-9.]+)", text)
+    if m:
+        version = m.group(1)
+    devices = []
+    for line in text.splitlines():
+        m = re.match(r"\s*Type:\s*(\w+),\s*ID:\s*(\d+),\s*<(.+?)>\s*on\s*<(.+?)>", line)
+        if m:
+            devices.append({
+                "type": m.group(1),
+                "id": int(m.group(2)),
+                "device": m.group(3),
+                "platform": m.group(4),
+            })
+    return {"ok": True, "version": version, "devices": devices, "raw": text}
+
+
+def run_binary(binary, genome_path, pattern, queries, device="C", timeout=3600):
+    """Run Cas-OFFinder and return (hits, log)."""
+    tmpdir = tempfile.mkdtemp(prefix="offinder-")
+    in_path = os.path.join(tmpdir, "input.txt")
+    out_path = os.path.join(tmpdir, "output.txt")
+    with open(in_path, "w") as fh:
+        fh.write(build_input_file(genome_path, pattern, queries))
+
+    proc = subprocess.run([binary, in_path, device, out_path],
+                          capture_output=True, text=True, timeout=timeout)
+    log = (proc.stderr or "") + (proc.stdout or "")
+    if proc.returncode != 0:
+        raise RuntimeError("cas-offinder exited with code %d:\n%s"
+                           % (proc.returncode, log.strip()))
+    text = ""
+    if os.path.isfile(out_path):
+        with open(out_path) as fh:
+            text = fh.read()
+    return parse_output(text, len(pattern)), log
+
+
+# -------------------------------------------------------- python backend ----
+
+def read_fasta(path):
+    """Yield (name, sequence) from a FASTA file, or from every FASTA in a dir."""
+    paths = []
+    if os.path.isdir(path):
+        for name in sorted(os.listdir(path)):
+            if name.lower().endswith((".fa", ".fasta", ".fna", ".txt")):
+                paths.append(os.path.join(path, name))
+    else:
+        paths.append(path)
+
+    for p in paths:
+        name = None
+        chunks = []
+        with open(p) as fh:
+            for line in fh:
+                if line.startswith(">"):
+                    if name is not None:
+                        yield name, "".join(chunks).upper()
+                    name = line[1:].strip().split()[0] if line[1:].strip() else os.path.basename(p)
+                    chunks = []
+                else:
+                    chunks.append(line.strip())
+        if name is not None:
+            yield name, "".join(chunks).upper()
+
+
+def _compile_pattern(pattern):
+    """Return a list of allowed-base sets, one per position."""
+    return [set(IUPAC[c]) for c in pattern.upper()]
+
+
+def _scan(seq, chrom, offset, pattern_sets, queries_sets, queries_raw,
+          thresholds, strand, hits, limit):
+    plen = len(pattern_sets)
+    n = len(seq)
+    for i in range(n - plen + 1):
+        window = seq[i:i + plen]
+        ok = True
+        for j, allowed in enumerate(pattern_sets):
+            if window[j] not in allowed:
+                ok = False
+                break
+        if not ok:
+            continue
+        for qi, qsets in enumerate(queries_sets):
+            mm = 0
+            thr = thresholds[qi]
+            positions = []
+            for j, allowed in enumerate(qsets):
+                if window[j] not in allowed:
+                    mm += 1
+                    positions.append(j)
+                    if mm > thr:
+                        break
+            if mm <= thr:
+                shown = "".join(c.lower() if k in positions else c
+                                for k, c in enumerate(window))
+                if strand == "-":
+                    pos = n - i - plen
+                    shown_out = shown
+                else:
+                    pos = i
+                    shown_out = shown
+                hits.append({
+                    "query": queries_raw[qi],
+                    "chrom": chrom,
+                    "position": offset + pos,
+                    "sequence": shown_out,
+                    "strand": strand,
+                    "mismatches": mm,
+                    "mismatch_positions": positions,
+                })
+                if len(hits) >= limit:
+                    return
+
+
+def run_python(genome_path, pattern, queries, limit=200000):
+    """Pure-Python equivalent of the Cas-OFFinder search. Small genomes only."""
+    pattern_sets = _compile_pattern(pattern)
+    queries_raw = [q[0].upper() for q in queries]
+    queries_sets = [_compile_pattern(q[0]) for q in queries]
+    thresholds = [int(q[1]) for q in queries]
+    hits = []
+    log_lines = []
+    for chrom, seq in read_fasta(genome_path):
+        log_lines.append("Scanning %s (%d bp)..." % (chrom, len(seq)))
+        _scan(seq, chrom, 0, pattern_sets, queries_sets, queries_raw,
+              thresholds, "+", hits, limit)
+        _scan(revcomp(seq), chrom, 0, pattern_sets, queries_sets, queries_raw,
+              thresholds, "-", hits, limit)
+        if len(hits) >= limit:
+            log_lines.append("Hit limit of %d reached, stopping." % limit)
+            break
+    log_lines.append("Found %d sites." % len(hits))
+    return hits, "\n".join(log_lines)
+
+
+# --------------------------------------------------------- gtf annotation --
+
+class GtfIndex(object):
+    """Minimal GTF index: gene spans and exon intervals, per chromosome.
+
+    Built once per file and cached, so repeated searches against the same
+    genome do not re-read a 750 MB GTF.
+    """
+
+    _cache = {}
+
+    def __init__(self, path):
+        self.path = path
+        self.genes = {}   # chrom -> sorted list of (start, end, name)
+        self.exons = {}   # chrom -> sorted list of (start, end, name)
+        self._load()
+
+    @classmethod
+    def get(cls, path):
+        if not path or not os.path.isfile(path):
+            return None
+        key = (path, os.path.getmtime(path))
+        if key not in cls._cache:
+            cls._cache.clear()          # only keep one genome's index in memory
+            cls._cache[key] = GtfIndex(path)
+        return cls._cache[key]
+
+    @staticmethod
+    def _gene_name(attrs):
+        m = re.search(r'gene_name "([^"]+)"', attrs)
+        if m:
+            return m.group(1)
+        m = re.search(r'gene_id "([^"]+)"', attrs)
+        return m.group(1) if m else "?"
+
+    def _load(self):
+        spans = {}
+        with open(self.path, "r", errors="replace") as fh:
+            for line in fh:
+                if not line or line[0] == "#":
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 9:
+                    continue
+                chrom, _, feat, start, end = parts[0], parts[1], parts[2], parts[3], parts[4]
+                if feat not in ("exon", "transcript", "gene"):
+                    continue
+                try:
+                    start = int(start) - 1   # to 0-based, half open
+                    end = int(end)
+                except ValueError:
+                    continue
+                name = self._gene_name(parts[8])
+                if feat == "exon":
+                    self.exons.setdefault(chrom, []).append((start, end, name))
+                key = (chrom, name)
+                cur = spans.get(key)
+                if cur is None:
+                    spans[key] = [start, end]
+                else:
+                    if start < cur[0]:
+                        cur[0] = start
+                    if end > cur[1]:
+                        cur[1] = end
+        for (chrom, name), (start, end) in spans.items():
+            self.genes.setdefault(chrom, []).append((start, end, name))
+        for d in (self.genes, self.exons):
+            for chrom in d:
+                d[chrom].sort()
+
+    # ---- interval lookup -------------------------------------------------
+    @staticmethod
+    def _overlaps(intervals, start, end):
+        """Names of intervals overlapping [start, end). Linear within a
+        bisect-narrowed window, which is plenty for a few thousand hits."""
+        import bisect
+        if not intervals:
+            return []
+        i = bisect.bisect_left(intervals, (start - 3000000, 0, ""))
+        out = []
+        for s, e, name in intervals[i:]:
+            if s >= end:
+                break
+            if e > start:
+                out.append(name)
+        return out
+
+    @staticmethod
+    def _nearest(intervals, start, end):
+        import bisect
+        if not intervals:
+            return None, None
+        i = bisect.bisect_left(intervals, (start, 0, ""))
+        best = (None, None)
+        for j in (i - 1, i, i + 1):
+            if 0 <= j < len(intervals):
+                s, e, name = intervals[j]
+                if e <= start:
+                    d = start - e
+                elif s >= end:
+                    d = s - end
+                else:
+                    d = 0
+                if best[1] is None or d < best[1]:
+                    best = (name, d)
+        return best
+
+    def annotate(self, chrom, start, end):
+        exon_hits = self._overlaps(self.exons.get(chrom, []), start, end)
+        if exon_hits:
+            return {"gene": exon_hits[0], "feature": "exonic",
+                    "nearest_gene": None, "distance_bp": None}
+        gene_hits = self._overlaps(self.genes.get(chrom, []), start, end)
+        if gene_hits:
+            return {"gene": gene_hits[0], "feature": "intronic",
+                    "nearest_gene": None, "distance_bp": None}
+        name, dist = self._nearest(self.genes.get(chrom, []), start, end)
+        return {"gene": None, "feature": "intergenic",
+                "nearest_gene": name, "distance_bp": dist}
+
+
+def annotate_hits(hits, gtf_path, progress=None):
+    """Add gene/feature fields to each hit, in place. Returns True if done."""
+    index = GtfIndex.get(gtf_path)
+    if index is None:
+        return False
+    for h in hits:
+        info = index.annotate(h["chrom"], h["position"],
+                              h["position"] + len(h["sequence"]))
+        h.update(info)
+    if progress:
+        progress("Annotated %d sites against %s." % (hits and len(hits) or 0,
+                                                     os.path.basename(gtf_path)))
+    return True

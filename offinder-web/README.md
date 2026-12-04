@@ -1,0 +1,79 @@
+# Cas-OFFinder web app (local)
+
+A small browser front end for Cas-OFFinder 2.4: enter a guide sequence and a PAM,
+search a genome, and look at the off-target hits.
+
+Everything runs on your own machine. Nothing is uploaded anywhere.
+
+## Running it
+
+Python 3.8 or newer, no packages to install:
+
+```
+cd cas-offinder-2.4.1\offinder-web
+python server.py
+```
+
+It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
+
+## What it does
+
+* **Genomes** — human and mouse are pre-listed; you set the path to each one once
+  (a folder of chromosome FASTA files, or a single `.2bit` file) and it is remembered
+  in `genomes.json`. The dot next to the dropdown turns green when the path is found.
+* **Nuclease presets** — SpCas9 (NGG / NAG / NRG), SaCas9, StCas9, NmCas9 and
+  Cas12a, or a custom PAM on either the 3′ or 5′ side. The app builds the
+  Cas-OFFinder pattern and query lines for you, so you never write the input file
+  by hand.
+* **Guides** — one protospacer per line, without the PAM. They must all be the
+  same length, which is a Cas-OFFinder requirement.
+* **Gene annotation** — optionally give each genome a RefSeq GTF. Hits then carry
+  the gene they fall in and whether the overlap is exonic, intronic or intergenic
+  (with the nearest gene and distance for intergenic sites). The GTF is parsed once
+  and cached, so the first search after starting the app is a minute slower.
+* **Shortlist** — the results open with the most plausible off-targets first, ranked
+  by mismatch count, then canonical NGG PAM, then gene context, so you are not
+  reading hundreds of rows to find the few that matter.
+* **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a
+  mismatch-count distribution, a plot of where along the protospacer the
+  mismatches fall with the seed region highlighted, hits per chromosome, and a
+  sortable, filterable table with CSV download.
+
+## Search backends
+
+The app looks for a compiled `cas-offinder` executable in this folder, the parent
+folder, `..\build`, `..\build\Release`, the `CASOFFINDER_BIN` environment variable,
+and finally your PATH. The badge in the top right says what it found.
+
+If no binary is there it falls back to a pure-Python search that gives the same
+results. That fallback is fine for a plasmid or a single small chromosome and far
+too slow for hg38 or mm39, so for real work build the binary:
+
+```
+cd cas-offinder-2.4.1
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release
+cmake --build . --config Release
+```
+
+This needs CMake, a C++ compiler, and an OpenCL SDK/runtime — see the main
+Cas-OFFinder README.
+
+## Genome data
+
+Cas-OFFinder reads plain FASTA or `.2bit`. For human and mouse:
+
+* hg38: <https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.2bit>
+* mm39: <https://hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/mm39.2bit>
+
+The `.2bit` files are about 800 MB each and are the simplest option — point the
+genome path straight at the downloaded file.
+
+## Files
+
+| file | what it is |
+|---|---|
+| `server.py` | the local HTTP server and job runner (standard library only) |
+| `engine.py` | input-file generation, output parsing, the two search backends |
+| `index.html` | the whole UI, inline — no CDN, works offline |
+| `genomes.json` | your saved genome and GTF paths (created on first run) |

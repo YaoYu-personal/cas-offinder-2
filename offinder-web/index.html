@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cas-OFFinder — off-target search</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --line: #2a2f3a;
+    --text: #e6e8ec;
+    --muted: #9aa3b2;
+    --accent: #5b9dff;
+    --accent-dim: #2f4f85;
+    --warn: #e0a33e;
+    --bad: #e2605a;
+    --good: #4cb782;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    padding: 18px 24px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 12.5px; }
+  .wrap { display: grid; grid-template-columns: 380px 1fr; gap: 0; min-height: calc(100vh - 61px); }
+  .side { border-right: 1px solid var(--line); padding: 18px; background: var(--panel); }
+  .main { padding: 18px 24px 60px; overflow-x: hidden; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+       margin: 22px 0 8px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  input, select, textarea, button {
+    font-family: inherit; font-size: 13px; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 9px; width: 100%;
+  }
+  textarea { font-family: var(--mono); min-height: 92px; resize: vertical; letter-spacing: .4px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent-dim); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; min-width: 0; }
+  .field { margin-bottom: 12px; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #07101f;
+    font-weight: 600; cursor: pointer; padding: 10px;
+  }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; cursor: pointer; width: auto; padding: 5px 10px; font-size: 12px; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .pattern-box {
+    font-family: var(--mono); font-size: 12.5px; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 9px;
+    word-break: break-all; letter-spacing: .5px;
+  }
+  .pattern-box .pam { color: var(--warn); }
+  .status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--good); } .dot.bad { background: var(--bad); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 16px 18px; margin-bottom: 16px; }
+  .card h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  .card .cap { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .wrap { grid-template-columns: 1fr; } }
+  .stats { display: flex; gap: 26px; flex-wrap: wrap; }
+  .stat .n { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase;
+       letter-spacing: .05em; cursor: pointer; user-select: none; position: sticky; top: 0;
+       background: var(--panel); }
+  td.seq { font-family: var(--mono); letter-spacing: .6px; }
+  td.seq .mm { color: var(--bad); font-weight: 600; }
+  td.seq .pamr { color: var(--warn); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tablewrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .log { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--panel-2);
+         border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 180px;
+         overflow: auto; white-space: pre-wrap; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .err { border-color: var(--bad); color: #ffd9d7; background: #2a1718; }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 99px;
+           background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .toolbar input, .toolbar select { width: auto; }
+  svg text { fill: var(--muted); font-size: 10.5px; }
+  .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--accent-dim);
+          border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cas-OFFinder</h1>
+  <span class="sub">off-target site search and visualization · local</span>
+  <span class="sub" id="binstatus" style="margin-left:auto"></span>
+</header>
+
+<div class="wrap">
+  <aside class="side">
+    <h2>Genome</h2>
+    <div class="field">
+      <select id="genome"></select>
+      <div class="status" style="margin-top:6px"><span class="dot" id="gdot"></span><span id="gstat">—</span></div>
+    </div>
+    <div class="field">
+      <label for="gpath">Path to FASTA folder or .2bit file</label>
+      <input id="gpath" placeholder="C:\genomes\hg38" spellcheck="false">
+      <div class="hint">Saved per genome. Point it at a single FASTA or .2bit file, or a folder of chromosome FASTA files.</div>
+    </div>
+    <div class="field">
+      <label for="ggtf">Gene annotation GTF <span style="opacity:.7">(optional)</span></label>
+      <input id="ggtf" placeholder="…/hg38.analysisSet.ncbiRefSeq.gtf" spellcheck="false">
+      <div class="status" style="margin-top:6px"><span class="dot" id="tdot"></span><span id="tstat">—</span></div>
+    </div>
+
+    <h2>Nuclease</h2>
+    <div class="field">
+      <label for="nuclease">Preset</label>
+      <select id="nuclease"></select>
+    </div>
+    <div class="row field">
+      <div>
+        <label for="pam">PAM</label>
+        <input id="pam" spellcheck="false" style="font-family:var(--mono)">
+      </div>
+      <div style="flex:0 0 96px">
+        <label for="pamside">Side</label>
+        <select id="pamside"><option value="3">3′</option><option value="5">5′</option></select>
+      </div>
+    </div>
+
+    <h2>Guides</h2>
+    <div class="field">
+      <label for="guides">One protospacer per line, without PAM</label>
+      <textarea id="guides" spellcheck="false" placeholder="GGCCGACCTGTCGCTGACGC&#10;CGCCAGCGTCAGCGACAGGT"></textarea>
+      <div class="hint" id="guidehint"></div>
+    </div>
+    <div class="row field">
+      <div>
+        <label for="mm">Max mismatches</label>
+        <input id="mm" type="number" min="0" max="20" value="4">
+      </div>
+      <div>
+        <label for="device">Compute</label>
+        <select id="device">
+          <option value="C">CPU</option>
+          <option value="G">GPU</option>
+          <option value="A">Accelerator</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Search pattern sent to Cas-OFFinder</label>
+      <div class="pattern-box" id="patternbox">—</div>
+    </div>
+
+    <button class="primary" id="run">Search for off-targets</button>
+    <div class="hint" id="runhint" style="text-align:center"></div>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="card" id="logcard" style="display:none">
+      <h3>Run log</h3>
+      <div class="cap" id="runstate"></div>
+      <div class="log" id="log"></div>
+    </div>
+    <div id="results"></div>
+    <div class="empty" id="placeholder">
+      Enter a guide sequence and a genome path, then run a search.
+    </div>
+  </main>
+</div>
+
+<script>
+const PRESETS = [
+  {id:"spcas9",   name:"SpCas9 — NGG",            pam:"NGG",      side:"3", len:20},
+  {id:"spcas9nag",name:"SpCas9 — NAG (weak)",     pam:"NAG",      side:"3", len:20},
+  {id:"spcas9nrg",name:"SpCas9 — NRG (NGG+NAG)",  pam:"NRG",      side:"3", len:20},
+  {id:"sacas9",   name:"SaCas9 — NNGRRT",         pam:"NNGRRT",   side:"3", len:21},
+  {id:"stcas9",   name:"StCas9 — NNAGAAW",        pam:"NNAGAAW",  side:"3", len:20},
+  {id:"nmcas9",   name:"NmCas9 — NNNNGMTT",       pam:"NNNNGMTT", side:"3", len:24},
+  {id:"cas12a",   name:"Cas12a/Cpf1 — TTTV (5′)", pam:"TTTV",     side:"5", len:23},
+  {id:"custom",   name:"Custom",                  pam:"NGG",      side:"3", len:20},
+];
+
+const $ = id => document.getElementById(id);
+let CONFIG = {genomes: [], binary: null, devices: []};
+let GENOMES = [];
+let LAST = null;
+let SORT = {key: "mismatches", dir: 1};
+let FILTER = {text: "", maxmm: null};
+
+// ---------------------------------------------------------------- setup --
+function initPresets() {
+  $("nuclease").innerHTML = PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+  $("nuclease").onchange = () => {
+    const p = PRESETS.find(x => x.id === $("nuclease").value);
+    if (p.id !== "custom") { $("pam").value = p.pam; $("pamside").value = p.side; }
+    updatePattern();
+  };
+  $("nuclease").value = "spcas9";
+  $("pam").value = "NGG";
+}
+
+function guideList() {
+  return $("guides").value.split(/\r?\n/).map(s => s.trim().toUpperCase())
+    .filter(s => s.length > 0);
+}
+
+function updatePattern() {
+  const guides = guideList();
+  const pam = ($("pam").value || "").toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
+  const side = $("pamside").value;
+  const lens = [...new Set(guides.map(g => g.length))];
+  const len = lens.length === 1 ? lens[0] : (lens.length === 0 ? 20 : null);
+
+  if (len === null) {
+    $("patternbox").innerHTML = `<span style="color:var(--bad)">Guides have different lengths (${lens.join(", ")}). Cas-OFFinder needs them all the same length.</span>`;
+    $("guidehint").textContent = `${guides.length} guides, mixed lengths`;
+    return null;
+  }
+  const ns = "N".repeat(len);
+  const pattern = side === "3" ? ns + pam : pam + ns;
+  const html = side === "3"
+    ? `${ns}<span class="pam">${pam}</span>`
+    : `<span class="pam">${pam}</span>${ns}`;
+  $("patternbox").innerHTML = html + ` <span class="badge">${pattern.length} nt</span>`;
+  $("guidehint").textContent = guides.length
+    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt each`
+    : "";
+  return {pattern, len, pam, side, guides};
+}
+
+function queriesFor(p, mm) {
+  const pad = "N".repeat(p.pam.length);
+  return p.guides.map(g => ({
+    sequence: p.side === "3" ? g + pad : pad + g,
+    mismatches: mm
+  }));
+}
+
+// -------------------------------------------------------------- genomes --
+function renderGenomeStatus() {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (!g) return;
+  $("gpath").value = g.path || "";
+  const dot = $("gdot"), stat = $("gstat");
+  if (!g.path) { dot.className = "dot"; stat.textContent = "No path set"; }
+  else if (g.exists) {
+    dot.className = "dot ok";
+    stat.textContent = g.kind === "directory"
+      ? `Folder found, ${g.file_count} sequence file${g.file_count === 1 ? "" : "s"}`
+      : `${g.kind.toUpperCase()} file found`;
+  } else { dot.className = "dot bad"; stat.textContent = "Path not found on this machine"; }
+
+  $("ggtf").value = g.gtf || "";
+  const td = $("tdot"), ts = $("tstat");
+  if (!g.gtf) { td.className = "dot"; ts.textContent = "No GTF — hits will have no gene names"; }
+  else if (g.gtf_exists) { td.className = "dot ok"; ts.textContent = "GTF found — hits will be annotated"; }
+  else { td.className = "dot bad"; ts.textContent = "GTF not found on this machine"; }
+}
+
+async function saveGenomes() {
+  const r = await fetch("/api/genomes", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({genomes: GENOMES.map(g => ({id: g.id, name: g.name, species: g.species, path: g.path, gtf: g.gtf || ""}))})
+  });
+  const d = await r.json();
+  GENOMES = d.genomes;
+  renderGenomeStatus();
+}
+
+async function loadConfig() {
+  const r = await fetch("/api/config");
+  CONFIG = await r.json();
+  GENOMES = CONFIG.genomes;
+  $("genome").innerHTML = GENOMES.map(g => `<option value="${g.id}">${g.name}</option>`).join("");
+  renderGenomeStatus();
+  const bs = $("binstatus");
+  if (CONFIG.binary) {
+    const dev = (CONFIG.devices || []).length;
+    bs.innerHTML = `<span class="badge">cas-offinder v${CONFIG.version || "?"} · ${dev} OpenCL device${dev === 1 ? "" : "s"}</span>`;
+    $("device").value = (CONFIG.devices || []).some(d => d.type === "GPU") ? "G" : "C";
+  } else {
+    bs.innerHTML = `<span class="badge" style="border-color:var(--warn);color:var(--warn)">no binary found — using the slow Python fallback</span>`;
+  }
+}
+
+// ------------------------------------------------------------------ run --
+async function run() {
+  const p = updatePattern();
+  if (!p) return;
+  if (!p.guides.length) { $("runhint").textContent = "Enter at least one guide."; return; }
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  const body = {
+    genome_path: $("gpath").value.trim(),
+    pattern: p.pattern,
+    queries: queriesFor(p, parseInt($("mm").value || "0", 10)),
+    device: $("device").value,
+    guide_length: p.len,
+    pam: p.pam,
+    pam_side: p.side,
+    gtf: (g && g.gtf) || ""
+  };
+  $("run").disabled = true;
+  $("runhint").innerHTML = '<span class="spin"></span> starting…';
+  $("placeholder").style.display = "none";
+  $("logcard").style.display = "";
+  $("log").textContent = "";
+
+  const r = await fetch("/api/run", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (d.error) {
+    $("run").disabled = false; $("runhint").textContent = "";
+    $("log").textContent = d.error; $("logcard").classList.add("err");
+    $("runstate").textContent = "Could not start";
+    return;
+  }
+  $("logcard").classList.remove("err");
+  poll(d.job, body, g ? g.name : "");
+}
+
+function poll(job, body, genomeName) {
+  const tick = async () => {
+    const r = await fetch("/api/job/" + job);
+    const d = await r.json();
+    $("log").textContent = (d.log || []).join("\n");
+    $("log").scrollTop = $("log").scrollHeight;
+    if (d.state === "running") {
+      $("runstate").innerHTML = '<span class="spin"></span> searching…';
+      setTimeout(tick, 700);
+      return;
+    }
+    $("run").disabled = false; $("runhint").textContent = "";
+    if (d.state === "error") {
+      $("runstate").textContent = "Failed";
+      $("logcard").classList.add("err");
+      return;
+    }
+    $("runstate").textContent = `Finished — ${d.hits.length} sites`;
+    LAST = {hits: d.hits, params: body, genome: genomeName};
+    FILTER = {text: "", maxmm: null};
+    renderResults();
+  };
+  tick();
+}
+
+// -------------------------------------------------------------- results --
+function pamRegion(h, params) {
+  const L = params.guide_length, P = params.pam.length;
+  return params.pam_side === "3" ? h.sequence.slice(L, L + P) : h.sequence.slice(0, P);
+}
+
+function pamClass(h, params) {
+  const r = pamRegion(h, params).toUpperCase();
+  if (params.pam_side !== "3") return r;
+  if (/GG$/.test(r)) return "NGG";
+  if (/AG$/.test(r)) return "NAG";
+  return r;
+}
+
+function seedMismatches(h, params) {
+  const L = params.guide_length, [gs] = guideRegion(null, params);
+  return (h.mismatch_positions || []).filter(pp => {
+    const i = pp - gs;
+    return params.pam_side === "3" ? (i >= L - 8 && i < L) : (i >= 0 && i < 8);
+  }).length;
+}
+
+const FEATURE_RANK = {exonic: 0, intronic: 1, intergenic: 2};
+
+function rankHits(hits, params) {
+  return hits.filter(h => h.mismatches > 0).slice().sort((a, b) =>
+    a.mismatches - b.mismatches ||
+    (pamClass(a, params) === "NGG" ? 0 : 1) - (pamClass(b, params) === "NGG" ? 0 : 1) ||
+    (FEATURE_RANK[a.feature] ?? 3) - (FEATURE_RANK[b.feature] ?? 3) ||
+    seedMismatches(a, params) - seedMismatches(b, params));
+}
+
+function geneLabel(h) {
+  if (!h.feature) return "";
+  if (h.feature === "intergenic")
+    return h.nearest_gene ? `${h.nearest_gene} (${(h.distance_bp || 0).toLocaleString()} bp away)` : "—";
+  return h.gene || "—";
+}
+
+function guideRegion(h, params) {
+  // indices of the protospacer part of the matched sequence
+  const L = params.guide_length, P = params.pam.length;
+  return params.pam_side === "3" ? [0, L] : [P, P + L];
+}
+
+function renderResults() {
+  if (!LAST) return;
+  const {hits, params} = LAST;
+  const el = $("results");
+  if (!hits.length) {
+    el.innerHTML = `<div class="card"><h3>No off-target sites</h3>
+      <div class="cap">Nothing matched within ${params.queries[0].mismatches} mismatches in ${LAST.genome || "the selected genome"}.</div></div>`;
+    return;
+  }
+  const maxmm = Math.max(...hits.map(h => h.mismatches));
+  const perfect = hits.filter(h => h.mismatches === 0).length;
+  const chroms = new Set(hits.map(h => h.chrom));
+
+  const annotated = hits.some(h => h.feature);
+  const ranked = rankHits(hits, params);
+  const onTarget = hits.filter(h => h.mismatches === 0);
+  const top = ranked.slice(0, 8);
+
+  const shortlist = `
+    <div class="card">
+      <h3>Most plausible off-targets</h3>
+      <div class="cap">Ranked by mismatch count, then canonical NGG PAM, then gene context.
+        A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.</div>
+      ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
+          `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
+      <div class="tablewrap" style="max-height:none"><table><thead><tr>
+        <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
+        <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
+        ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
+        </tr></thead><tbody>
+        ${top.map(h => `<tr>
+          <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
+          <td class="num">${h.mismatches}</td>
+          <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
+              ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
+          <td class="num">${seedMismatches(h, params)}</td>
+          ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
+        </tr>`).join("")}
+      </tbody></table></div>
+    </div>`;
+
+  el.innerHTML = `
+    <div class="card">
+      <h3>${hits.length.toLocaleString()} candidate sites</h3>
+      <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · up to ${params.queries[0].mismatches} mismatches</div>
+      <div class="stats">
+        <div class="stat"><div class="n">${perfect}</div><div class="k">on-target (0 mm)</div></div>
+        <div class="stat"><div class="n">${hits.filter(h => h.mismatches > 0 && h.mismatches <= 2).length.toLocaleString()}</div><div class="k">1–2 mismatches</div></div>
+        <div class="stat"><div class="n">${hits.filter(h => h.mismatches >= 3).length.toLocaleString()}</div><div class="k">3+ mismatches</div></div>
+        <div class="stat"><div class="n">${chroms.size}</div><div class="k">sequences hit</div></div>
+        ${annotated ? `<div class="stat"><div class="n">${hits.filter(h => h.feature === "exonic" && h.mismatches > 0).length.toLocaleString()}</div><div class="k">exonic off-targets</div></div>` : ""}
+      </div>
+    </div>
+    ${shortlist}
+    <div class="grid2">
+      <div class="card"><h3>Sites by mismatch count</h3>
+        <div class="cap">Fewer mismatches means a more plausible off-target.</div>
+        <div id="chart-mm"></div></div>
+      <div class="card"><h3>Where the mismatches fall</h3>
+        <div class="cap">Position along the protospacer, 5′ to 3′. Seed-region mismatches matter most.</div>
+        <div id="chart-pos"></div></div>
+    </div>
+    <div class="card"><h3>Sites per sequence</h3>
+      <div class="cap">Top 20 chromosomes or contigs by hit count.</div>
+      <div id="chart-chrom"></div></div>
+    <div class="card">
+      <h3>All sites</h3>
+      <div class="cap">Click a column to sort. Mismatched bases are shown in red, the PAM in amber.</div>
+      <div class="toolbar">
+        <input id="filter" placeholder="Filter by sequence name or guide…" style="width:260px">
+        <select id="mmfilter"></select>
+        <button class="ghost" id="dl">Download CSV</button>
+      </div>
+      <div class="tablewrap" id="tablewrap"></div>
+    </div>`;
+
+  drawMismatchChart(hits, maxmm);
+  drawPositionChart(hits, params);
+  drawChromChart(hits);
+
+  const mf = $("mmfilter");
+  mf.innerHTML = `<option value="">All mismatch counts</option>` +
+    Array.from({length: maxmm + 1}, (_, i) => `<option value="${i}">≤ ${i} mismatches</option>`).join("");
+  mf.onchange = () => { FILTER.maxmm = mf.value === "" ? null : +mf.value; renderTable(); };
+  $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
+  $("dl").onclick = downloadCSV;
+  renderTable();
+}
+
+function filteredHits() {
+  const {hits} = LAST;
+  return hits.filter(h => {
+    if (FILTER.maxmm !== null && h.mismatches > FILTER.maxmm) return false;
+    if (FILTER.text) {
+      const s = (h.chrom + " " + h.query + " " + h.sequence).toLowerCase();
+      if (!s.includes(FILTER.text)) return false;
+    }
+    return true;
+  }).sort((a, b) => {
+    const k = SORT.key;
+    const av = a[k] ?? "", bv = b[k] ?? "";
+    if (av === bv) return a.chrom.localeCompare(b.chrom) || a.position - b.position;
+    return (av > bv ? 1 : -1) * SORT.dir;
+  });
+}
+
+function renderTable() {
+  const rows = filteredHits();
+  const params = LAST.params;
+  const [gs, ge] = guideRegion(null, params);
+  const annotated = LAST.hits.some(h => h.feature);
+  const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
+                ["sequence", "Matched site"], ["mismatches", "MM"]];
+  if (annotated) head.push(["gene", "Gene"], ["feature", "Region"]);
+  const shown = rows.slice(0, 2000);
+  $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
+      `<th data-k="${k}">${label}${SORT.key === k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${shown.map(h => `<tr>
+      <td>${esc(h.chrom)}</td>
+      <td class="num">${h.position.toLocaleString()}</td>
+      <td>${h.strand}</td>
+      <td class="seq">${seqHTML(h, gs, ge)}</td>
+      <td class="num">${h.mismatches}</td>
+      ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
+      </tr>`).join("")}</tbody></table>
+    ${rows.length > shown.length ? `<div class="hint" style="padding:8px 10px">Showing the first 2,000 of ${rows.length.toLocaleString()} rows — download the CSV for all of them.</div>` : ""}`;
+  $("tablewrap").querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    if (SORT.key === k) SORT.dir *= -1; else { SORT.key = k; SORT.dir = 1; }
+    renderTable();
+  });
+}
+
+function seqHTML(h, gs, ge) {
+  return [...h.sequence].map((c, i) => {
+    const inPam = i < gs || i >= ge;
+    const isMM = c === c.toLowerCase() && /[a-z]/.test(c);
+    const cls = isMM ? "mm" : (inPam ? "pamr" : "");
+    return cls ? `<span class="${cls}">${esc(c.toUpperCase())}</span>` : esc(c.toUpperCase());
+  }).join("");
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
+
+function downloadCSV() {
+  const rows = filteredHits();
+  const params = LAST.params;
+  const annotated = LAST.hits.some(h => h.feature);
+  const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
+                  "mismatches", "pam", "pam_class", "seed_mismatches"]
+                 .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
+  const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
+      pamRegion(h, params), pamClass(h, params), seedMismatches(h, params)]
+      .concat(annotated ? [h.gene || "", h.feature || "", h.nearest_gene || "",
+                           h.distance_bp === null || h.distance_bp === undefined ? "" : h.distance_bp] : [])
+      .join(","));
+  const blob = new Blob([header.join(",") + "\n" + body.join("\n")], {type: "text/csv"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "off-targets.csv";
+  a.click();
+}
+
+// --------------------------------------------------------------- charts --
+function ticks(max) {
+  // integer y-axis ticks, never repeating a label
+  const n = Math.min(4, max);
+  const step = Math.max(1, Math.ceil(max / (n || 1)));
+  const out = [];
+  for (let v = 0; v <= max; v += step) out.push(v);
+  if (out[out.length - 1] !== max) out.push(max);
+  return out;
+}
+
+function svg(w, h, inner) {
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">${inner}</svg>`;
+}
+
+function drawMismatchChart(hits, maxmm) {
+  const counts = Array.from({length: maxmm + 1}, (_, i) => hits.filter(h => h.mismatches === i).length);
+  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 28};
+  const max = Math.max(1, ...counts);
+  const bw = (w - pad.l - pad.r) / counts.length;
+  let g = "";
+  // gridlines
+  ticks(max).forEach(v => {
+    const y = h - pad.b - (h - pad.t - pad.b) * v / max;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
+          <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
+  });
+  counts.forEach((c, i) => {
+    const bh = (h - pad.t - pad.b) * c / max;
+    const x = pad.l + i * bw + bw * 0.15;
+    const y = h - pad.b - bh;
+    const fill = i === 0 ? "#4cb782" : (i <= 2 ? "#e2605a" : "#5b9dff");
+    g += `<rect x="${x}" y="${y}" width="${bw * 0.7}" height="${bh}" fill="${fill}" rx="2"><title>${c.toLocaleString()} sites with ${i} mismatches</title></rect>
+          <text x="${pad.l + i * bw + bw / 2}" y="${h - 9}" text-anchor="middle">${i}</text>`;
+  });
+  g += `<text x="${w / 2}" y="${h - 0}" text-anchor="middle" style="font-size:10px">mismatches</text>`;
+  $("chart-mm").innerHTML = svg(w, h, g);
+}
+
+function drawPositionChart(hits, params) {
+  const L = params.guide_length;
+  const [gs] = guideRegion(null, params);
+  const counts = new Array(L).fill(0);
+  hits.forEach(h => (h.mismatch_positions || []).forEach(p => {
+    const idx = p - gs;
+    if (idx >= 0 && idx < L) counts[idx]++;
+  }));
+  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 32};
+  const max = Math.max(1, ...counts);
+  const bw = (w - pad.l - pad.r) / L;
+  let g = "";
+  ticks(max).forEach(v => {
+    const y = h - pad.b - (h - pad.t - pad.b) * v / max;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
+          <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
+  });
+  counts.forEach((c, i) => {
+    const bh = (h - pad.t - pad.b) * c / max;
+    const x = pad.l + i * bw + bw * 0.12;
+    // seed region = the ~8 nt next to a 3' PAM
+    const seed = params.pam_side === "3" ? i >= L - 8 : i < 8;
+    g += `<rect x="${x}" y="${h - pad.b - bh}" width="${bw * 0.76}" height="${bh}" rx="1.5"
+            fill="${seed ? "#e0a33e" : "#5b9dff"}"><title>position ${i + 1}: ${c.toLocaleString()} mismatches${seed ? " (seed)" : ""}</title></rect>`;
+    if (i === 0 || (i + 1) % 5 === 0)
+      g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 18}" text-anchor="middle">${i + 1}</text>`;
+  });
+  g += `<text x="${w / 2}" y="${h - 4}" text-anchor="middle" style="font-size:10px">protospacer position (amber = seed region)</text>`;
+  $("chart-pos").innerHTML = svg(w, h, g);
+}
+
+function drawChromChart(hits) {
+  const by = {};
+  hits.forEach(h => by[h.chrom] = (by[h.chrom] || 0) + 1);
+  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 20);
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  const rowH = 20, w = 900, h = rows.length * rowH + 16, labelW = 130;
+  let g = "";
+  rows.forEach(([name, c], i) => {
+    const bw = (w - labelW - 70) * c / max;
+    const y = i * rowH + 8;
+    g += `<text x="${labelW - 8}" y="${y + 11}" text-anchor="end">${esc(name)}</text>
+          <rect x="${labelW}" y="${y + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" fill="#5b9dff" rx="2"/>
+          <text x="${labelW + bw + 7}" y="${y + 11}">${c.toLocaleString()}</text>`;
+  });
+  $("chart-chrom").innerHTML = svg(w, h, g);
+}
+
+// ----------------------------------------------------------------- wire --
+initPresets();
+["guides", "pam", "pamside"].forEach(id => $(id).addEventListener("input", updatePattern));
+$("pamside").addEventListener("change", updatePattern);
+$("genome").onchange = renderGenomeStatus;
+$("gpath").onchange = () => {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (g) { g.path = $("gpath").value.trim(); saveGenomes(); }
+};
+$("ggtf").onchange = () => {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (g) { g.gtf = $("ggtf").value.trim(); saveGenomes(); }
+};
+$("run").onclick = run;
+loadConfig().then(updatePattern);
+</script>
+</body>
+</html>
