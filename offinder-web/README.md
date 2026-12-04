@@ -27,7 +27,7 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   by hand.
 * **Guides** — one protospacer per line, without the PAM. They must all be the
   same length, which is a Cas-OFFinder requirement.
-* **DNA and RNA bulges** — optional, up to 2 nt each. A DNA bulge is an extra base
+* **DNA and RNA bulges** — 1 nt by default, 2 nt available, or off. A DNA bulge is an extra base
   in the genome relative to the guide; an RNA bulge is an extra base in the guide
   that the genome lacks. Cas-OFFinder itself has no bulge support, so the app
   expands each guide into the bulged query set and runs one pass per window
@@ -43,9 +43,11 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   one more pass over the genome.
 * **Weighted difference budget** — instead of a flat mismatch limit, one budget
   is spent across both kinds of difference: a mismatch costs 1, a bulge costs a
-  penalty per nt (2 by default). Each pass searches one bulge size, so the
-  budget turns straight into that pass's mismatch limit — with a budget of 4, an
-  unbulged window may spend 4 mismatches, a 1 nt bulge 2, and a 2 nt bulge none.
+  penalty per nt (1 by default, so a 1 nt bulge costs the same as one mismatch
+  and a 2 nt bulge the same as two). Each pass searches one bulge size, so the
+  budget turns straight into that pass's mismatch limit — with a budget of 5 and
+  a penalty of 1, an unbulged window may spend 5 mismatches, a 1 nt bulge 4, and
+  a 2 nt bulge 3.
   A bulge size that alone exceeds the budget is not searched at all, which also
   saves a genome pass. This is what keeps bulge output readable: the same guide
   on hg38 gave 14,927 sites under a flat 3-mismatch limit, almost all of them

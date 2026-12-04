@@ -147,22 +147,22 @@
     <div class="row field">
       <div>
         <label for="dnab">DNA bulge</label>
-        <select id="dnab"><option value="0">0</option><option value="1">1 nt</option><option value="2">2 nt</option></select>
+        <select id="dnab"><option value="0">0</option><option value="1" selected>1 nt</option><option value="2">2 nt</option></select>
       </div>
       <div>
         <label for="rnab">RNA bulge</label>
-        <select id="rnab"><option value="0">0</option><option value="1">1 nt</option><option value="2">2 nt</option></select>
+        <select id="rnab"><option value="0">0</option><option value="1" selected>1 nt</option><option value="2">2 nt</option></select>
       </div>
       <div style="flex:0 0 92px">
         <label for="pen">Penalty/nt</label>
-        <input id="pen" type="number" min="1" max="6" value="2">
+        <input id="pen" type="number" min="1" max="6" value="1">
       </div>
     </div>
     <div class="hint" id="bulgehint" style="margin:-8px 0 12px"></div>
     <div class="row field">
       <div>
         <label for="mm">Difference budget</label>
-        <input id="mm" type="number" min="0" max="20" value="4">
+        <input id="mm" type="number" min="0" max="5" value="5">
       </div>
       <div>
         <label for="device">Compute</label>
