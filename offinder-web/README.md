@@ -45,9 +45,11 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   is spent across both kinds of difference: a mismatch costs 1, a bulge costs a
   penalty per nt (1 by default, so a 1 nt bulge costs the same as one mismatch
   and a 2 nt bulge the same as two). Each pass searches one bulge size, so the
-  budget turns straight into that pass's mismatch limit — with a budget of 5 and
-  a penalty of 1, an unbulged window may spend 5 mismatches, a 1 nt bulge 4, and
-  a 2 nt bulge 3.
+  budget turns straight into that pass's mismatch limit — with the default budget of 4 and
+  a penalty of 1, an unbulged window may spend 4 mismatches, a 1 nt bulge 3, and
+  a 2 nt bulge 2. The budget goes up to 5, which is a much wider net than it
+  sounds: on a 20 nt guide one guide's output went from 3,248 rows at budget 4
+  to 40,820 at budget 5.
   A bulge size that alone exceeds the budget is not searched at all, which also
   saves a genome pass. This is what keeps bulge output readable: the same guide
   on hg38 gave 14,927 sites under a flat 3-mismatch limit, almost all of them
