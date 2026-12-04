@@ -488,19 +488,21 @@ def _anchor(h, pam_side):
 
 
 def _dedupe(hits, pam_side="3"):
-    """Keep the best explanation of each genomic site.
+    """Collapse alternative alignments of one site, keep genuinely distinct ones.
 
-    The same site turns up from several bulge variants, and the variants do
-    not line up on a single coordinate: a bulge changes the window length, so
-    sibling alignments can share a start but end at different places, or share
-    the PAM but start at different places. Hits are therefore grouped when
-    they agree on *either* the window start or the PAM coordinate, by union
-    over both keys.
+    A bulge of k bases can shift both the window start and the PAM by at most
+    k, so two hits describe the same site when their starts and their PAM
+    coordinates each differ by no more than the larger of their bulge sizes.
+    That merges sibling alignments without touching neighbouring protospacers,
+    which sit further apart than any bulge can account for.
 
-    Within a group, a site explained without a bulge wins; otherwise fewer
-    edits wins (mismatches plus bulge length), then fewer mismatches.
+    The member kept is the one with fewest total edits (mismatches plus bulge
+    length); an unbulged alignment wins ties, so a clean match is never
+    displaced by a bulged description of itself. Discarded members are kept on
+    the hit as `alternatives`, because a bulged alignment with materially
+    fewer mismatches is worth seeing even when another explanation is shown.
     """
-    parent = {}
+    parent = list(range(len(hits)))
 
     def find(x):
         while parent[x] != x:
@@ -513,24 +515,45 @@ def _dedupe(hits, pam_side="3"):
         if ra != rb:
             parent[rb] = ra
 
+    by_contig = {}
     for i, h in enumerate(hits):
-        parent.setdefault(i, i)
-        for key in (("s", h["chrom"], h["strand"], h["position"]),
-                    ("p", h["chrom"], h["strand"], _anchor(h, pam_side))):
-            parent.setdefault(key, key)
-            union(key, i)
+        by_contig.setdefault((h["chrom"], h["strand"]), []).append(i)
 
-    best = {}
-    for i, h in enumerate(hits):
-        root = find(i)
-        rank = (0 if not h.get("bulge_type") else 1,
-                h["mismatches"] + (h.get("bulge_size") or 0),
+    for idxs in by_contig.values():
+        idxs.sort(key=lambda i: _anchor(hits[i], pam_side))
+        for a in range(len(idxs)):
+            ha = hits[idxs[a]]
+            anchor_a = _anchor(ha, pam_side)
+            for b in range(a + 1, len(idxs)):
+                hb = hits[idxs[b]]
+                anchor_b = _anchor(hb, pam_side)
+                reach = max(ha.get("bulge_size") or 0, hb.get("bulge_size") or 0)
+                if anchor_b - anchor_a > max(reach, 2):
+                    break
+                if (abs(anchor_b - anchor_a) <= reach
+                        and abs(hb["position"] - ha["position"]) <= reach):
+                    union(idxs[a], idxs[b])
+
+    def rank(h):
+        return (h["mismatches"] + (h.get("bulge_size") or 0),
+                1 if h.get("bulge_type") else 0,
                 h["mismatches"], h.get("bulge_size") or 0)
-        cur = best.get(root)
-        if cur is None or rank < cur[0]:
-            best[root] = (rank, h)
 
-    out = [v[1] for v in best.values()]
+    groups = {}
+    for i, h in enumerate(hits):
+        groups.setdefault(find(i), []).append(h)
+
+    out = []
+    for members in groups.values():
+        members.sort(key=rank)
+        best = members[0]
+        others = [{"bulge_type": m.get("bulge_type"),
+                   "bulge_size": m.get("bulge_size") or 0,
+                   "mismatches": m["mismatches"]}
+                  for m in members[1:]]
+        best["alternatives"] = others
+        out.append(best)
+
     out.sort(key=lambda h: (h["mismatches"] + (h.get("bulge_size") or 0),
                             h["mismatches"], h["chrom"], h["position"]))
     return out

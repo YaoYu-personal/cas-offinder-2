@@ -427,8 +427,13 @@ function spacerLength(h, params) {
 }
 
 function bulgeLabel(h) {
-  if (!h.bulge_type || !h.bulge_size) return "—";
-  return `${h.bulge_type} ${h.bulge_size} nt @${h.bulge_position}`;
+  const base = (!h.bulge_type || !h.bulge_size)
+    ? "—" : `${h.bulge_type} ${h.bulge_size} nt @${h.bulge_position}`;
+  const alt = (h.alternatives || []).filter(a => a.bulge_type);
+  if (!alt.length) return base;
+  const best = alt.reduce((x, y) =>
+    (y.mismatches + y.bulge_size) < (x.mismatches + x.bulge_size) ? y : x);
+  return `${base} (also ${best.bulge_type} ${best.bulge_size} nt, ${best.mismatches} mm)`;
 }
 
 function pamClass(h, params) {
@@ -547,7 +552,8 @@ function renderResults() {
       <div id="chart-chrom"></div></div>
     <div class="card">
       <h3>All sites</h3>
-      <div class="cap">Click a column to sort. Mismatched bases are shown in red, the PAM in amber.</div>
+      <div class="cap">Click a column to sort. Mismatched bases are shown in red, the PAM in amber.
+        Where a site aligns more than one way, the best alignment is shown and the alternative is noted.</div>
       <div class="toolbar">
         <input id="filter" placeholder="Filter by sequence name or guide…" style="width:260px">
         <select id="mmfilter"></select>
