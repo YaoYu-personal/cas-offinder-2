@@ -448,3 +448,121 @@ def annotate_hits(hits, gtf_path, progress=None):
         progress("Annotated %d sites against %s." % (hits and len(hits) or 0,
                                                      os.path.basename(gtf_path)))
     return True
+
+
+# ------------------------------------------------------------- bulges -----
+
+def bulge_variants(guide, pam, pam_side, max_dna, max_rna):
+    """Expand one protospacer into the query set needed for bulge search.
+
+    A DNA bulge is an extra base in the genome relative to the guide: the
+    search window grows, and the bulged position is left as N so it matches
+    anything. An RNA bulge is an extra base in the guide that is not in the
+    genome: the window shrinks and that base is dropped from the query.
+
+    Yields (spacer_length, query_without_pam, meta).
+    """
+    L = len(guide)
+    pad = "N" * len(pam)
+    out = [(L, guide, {"bulge_type": None, "bulge_size": 0,
+                       "bulge_position": None, "guide": guide})]
+    for k in range(1, int(max_dna) + 1):
+        for i in range(1, L):          # not at the very ends
+            q = guide[:i] + "N" * k + guide[i:]
+            out.append((L + k, q, {"bulge_type": "DNA", "bulge_size": k,
+                                   "bulge_position": i, "guide": guide}))
+    for k in range(1, int(max_rna) + 1):
+        for i in range(1, L - k):
+            q = guide[:i] + guide[i + k:]
+            out.append((L - k, q, {"bulge_type": "RNA", "bulge_size": k,
+                                   "bulge_position": i, "guide": guide}))
+    return out
+
+
+def _anchor(h, pam_side):
+    """Coordinate of the PAM end of a hit.
+
+    Bulge variants of the same site start at different offsets but share the
+    PAM, so anchoring on the PAM is what identifies one genomic site. Without
+    this, a bulged window that is really the on-target shifted by one base
+    would be reported as a separate off-target.
+    """
+    end = h["position"] + len(h["sequence"])
+    if pam_side == "3":
+        return end if h["strand"] == "+" else h["position"]
+    return h["position"] if h["strand"] == "+" else end
+
+
+def _dedupe(hits, pam_side="3"):
+    """Keep the best explanation of each genomic site.
+
+    The same site turns up from several bulge variants. A site explained
+    without a bulge always wins; otherwise fewer mismatches wins, then the
+    smaller bulge.
+    """
+    best = {}
+    for h in hits:
+        key = (h["chrom"], h["strand"], _anchor(h, pam_side))
+        rank = (0 if not h.get("bulge_type") else 1,
+                h["mismatches"], h.get("bulge_size") or 0)
+        cur = best.get(key)
+        if cur is None or rank < cur[0]:
+            best[key] = (rank, h)
+    out = [v[1] for v in best.values()]
+    out.sort(key=lambda h: (h["mismatches"], h.get("bulge_size") or 0,
+                            h["chrom"], h["position"]))
+    return out
+
+
+def run_search(genome_path, pam, pam_side, guides, mismatches,
+               max_dna=0, max_rna=0, binary=None, device="C",
+               on_start=None, progress=None, cancel=None):
+    """Run the whole search, including bulge passes, and return merged hits.
+
+    Each distinct window length needs its own Cas-OFFinder run, because the
+    program requires every query in a run to be the same length.
+    """
+    def say(msg):
+        if progress:
+            progress(msg)
+
+    pad = "N" * len(pam)
+    by_length = {}
+    for guide in guides:
+        for spacer_len, query, meta in bulge_variants(guide, pam, pam_side,
+                                                      max_dna, max_rna):
+            full = query + pad if pam_side == "3" else pad + query
+            by_length.setdefault(spacer_len, {})[full] = meta
+
+    all_hits = []
+    logs = []
+    for n, (spacer_len, queries) in enumerate(sorted(by_length.items()), 1):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("Search stopped.")
+        pattern = ("N" * spacer_len + pam) if pam_side == "3" else (pam + "N" * spacer_len)
+        kinds = set((m["bulge_type"] or "no bulge") for m in queries.values())
+        say("Pass %d of %d: %d nt window (%s), %d queries..."
+            % (n, len(by_length), spacer_len, ", ".join(sorted(kinds)), len(queries)))
+
+        qlist = [(q, mismatches) for q in queries]
+        if binary:
+            hits, log = run_binary(binary, genome_path, pattern, qlist,
+                                   device=device, on_start=on_start)
+        else:
+            hits, log = run_python(genome_path, pattern, qlist, cancel=cancel)
+        logs.append(log)
+
+        for h in hits:
+            meta = queries.get(h["query"], {})
+            h["bulge_type"] = meta.get("bulge_type")
+            h["bulge_size"] = meta.get("bulge_size", 0)
+            h["bulge_position"] = meta.get("bulge_position")
+            h["guide"] = meta.get("guide", h["query"])
+        all_hits.extend(hits)
+        say("Pass %d found %d raw sites." % (n, len(hits)))
+
+    merged = _dedupe(all_hits, pam_side)
+    if len(by_length) > 1:
+        say("Merged %d raw sites into %d distinct sites."
+            % (len(all_hits), len(merged)))
+    return merged, "\n".join(logs)

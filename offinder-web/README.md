@@ -27,6 +27,14 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   by hand.
 * **Guides** — one protospacer per line, without the PAM. They must all be the
   same length, which is a Cas-OFFinder requirement.
+* **DNA and RNA bulges** — optional, up to 2 nt each. A DNA bulge is an extra base
+  in the genome relative to the guide; an RNA bulge is an extra base in the guide
+  that the genome lacks. Cas-OFFinder itself has no bulge support, so the app
+  expands each guide into the bulged query set and runs one pass per window
+  length, then merges the results and labels the bulge type, size and position.
+  Sites are deduplicated on the PAM, so a bulged window that is really the
+  on-target shifted by a base is not reported twice. Each extra bulge size costs
+  one more pass over the genome.
 * **Gene annotation** — optionally give each genome a RefSeq GTF. Hits then carry
   the gene they fall in and whether the overlap is exonic, intronic or intergenic
   (with the nearest gene and distance for intergenic sites). The GTF is parsed once

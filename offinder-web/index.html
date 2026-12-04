@@ -146,6 +146,17 @@
     </div>
     <div class="row field">
       <div>
+        <label for="dnab">DNA bulge</label>
+        <select id="dnab"><option value="0">0</option><option value="1">1 nt</option><option value="2">2 nt</option></select>
+      </div>
+      <div>
+        <label for="rnab">RNA bulge</label>
+        <select id="rnab"><option value="0">0</option><option value="1">1 nt</option><option value="2">2 nt</option></select>
+      </div>
+    </div>
+    <div class="hint" id="bulgehint" style="margin:-8px 0 12px"></div>
+    <div class="row field">
+      <div>
         <label for="mm">Max mismatches</label>
         <input id="mm" type="number" min="0" max="20" value="4">
       </div>
@@ -243,6 +254,14 @@ function updatePattern() {
   return {pattern, len, pam, side, guides};
 }
 
+function updateBulgeHint() {
+  const d = parseInt($("dnab").value, 10), r = parseInt($("rnab").value, 10);
+  const passes = 1 + d + r;
+  $("bulgehint").textContent = passes === 1
+    ? "Mismatches only — one pass over the genome."
+    : `${passes} passes over the genome (one per window length), so roughly ${passes}× the run time.`;
+}
+
 function queriesFor(p, mm) {
   const pad = "N".repeat(p.pam.length);
   return p.guides.map(g => ({
@@ -327,7 +346,10 @@ async function run() {
     guide_length: p.len,
     pam: p.pam,
     pam_side: p.side,
-    gtf: (g && g.gtf) || ""
+    gtf: (g && g.gtf) || "",
+    guides: p.guides,
+    dna_bulge: parseInt($("dnab").value, 10),
+    rna_bulge: parseInt($("rnab").value, 10)
   };
   $("run").style.display = "none";
   $("stop").style.display = "";
@@ -396,8 +418,17 @@ function poll(job, body, genomeName) {
 
 // -------------------------------------------------------------- results --
 function pamRegion(h, params) {
-  const L = params.guide_length, P = params.pam.length;
-  return params.pam_side === "3" ? h.sequence.slice(L, L + P) : h.sequence.slice(0, P);
+  const P = params.pam.length;
+  return params.pam_side === "3" ? h.sequence.slice(-P) : h.sequence.slice(0, P);
+}
+
+function spacerLength(h, params) {
+  return h.sequence.length - params.pam.length;
+}
+
+function bulgeLabel(h) {
+  if (!h.bulge_type || !h.bulge_size) return "—";
+  return `${h.bulge_type} ${h.bulge_size} nt @${h.bulge_position}`;
 }
 
 function pamClass(h, params) {
@@ -409,7 +440,7 @@ function pamClass(h, params) {
 }
 
 function seedMismatches(h, params) {
-  const L = params.guide_length, [gs] = guideRegion(null, params);
+  const L = spacerLength(h, params), gs = params.pam_side === "3" ? 0 : params.pam.length;
   return (h.mismatch_positions || []).filter(pp => {
     const i = pp - gs;
     return params.pam_side === "3" ? (i >= L - 8 && i < L) : (i >= 0 && i < 8);
@@ -418,10 +449,13 @@ function seedMismatches(h, params) {
 
 const FEATURE_RANK = {exonic: 0, intronic: 1, intergenic: 2};
 
+function isOnTarget(h) { return h.mismatches === 0 && !h.bulge_type; }
+
 function rankHits(hits, params) {
-  return hits.filter(h => h.mismatches > 0).slice().sort((a, b) =>
+  return hits.filter(h => !isOnTarget(h)).slice().sort((a, b) =>
     a.mismatches - b.mismatches ||
     (pamClass(a, params) === "NGG" ? 0 : 1) - (pamClass(b, params) === "NGG" ? 0 : 1) ||
+    (a.bulge_size || 0) - (b.bulge_size || 0) ||
     (FEATURE_RANK[a.feature] ?? 3) - (FEATURE_RANK[b.feature] ?? 3) ||
     seedMismatches(a, params) - seedMismatches(b, params));
 }
@@ -435,7 +469,8 @@ function geneLabel(h) {
 
 function guideRegion(h, params) {
   // indices of the protospacer part of the matched sequence
-  const L = params.guide_length, P = params.pam.length;
+  const P = params.pam.length;
+  const L = h ? spacerLength(h, params) : params.guide_length;
   return params.pam_side === "3" ? [0, L] : [P, P + L];
 }
 
@@ -449,12 +484,13 @@ function renderResults() {
     return;
   }
   const maxmm = Math.max(...hits.map(h => h.mismatches));
-  const perfect = hits.filter(h => h.mismatches === 0).length;
+  const perfect = hits.filter(isOnTarget).length;
   const chroms = new Set(hits.map(h => h.chrom));
 
   const annotated = hits.some(h => h.feature);
+  const hasBulgeTop = hits.some(h => h.bulge_type);
   const ranked = rankHits(hits, params);
-  const onTarget = hits.filter(h => h.mismatches === 0);
+  const onTarget = hits.filter(isOnTarget);
   const top = ranked.slice(0, 8);
 
   const shortlist = `
@@ -464,9 +500,11 @@ function renderResults() {
         A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.</div>
       ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
           `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
-      <div class="tablewrap" style="max-height:none"><table><thead><tr>
+      ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
+      <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
         <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
         <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
+        ${hasBulgeTop ? '<th style="cursor:default">Bulge</th>' : ""}
         ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
         </tr></thead><tbody>
         ${top.map(h => `<tr>
@@ -475,6 +513,7 @@ function renderResults() {
           <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
               ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
           <td class="num">${seedMismatches(h, params)}</td>
+          ${hasBulgeTop ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
           ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
         </tr>`).join("")}
       </tbody></table></div>
@@ -486,7 +525,8 @@ function renderResults() {
       <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · up to ${params.queries[0].mismatches} mismatches</div>
       <div class="stats">
         <div class="stat"><div class="n">${perfect}</div><div class="k">on-target (0 mm)</div></div>
-        <div class="stat"><div class="n">${hits.filter(h => h.mismatches > 0 && h.mismatches <= 2).length.toLocaleString()}</div><div class="k">1–2 mismatches</div></div>
+        ${hasBulgeTop ? `<div class="stat"><div class="n">${hits.filter(h => h.bulge_type).length.toLocaleString()}</div><div class="k">with a bulge</div></div>` : ""}
+        <div class="stat"><div class="n">${hits.filter(h => !isOnTarget(h) && h.mismatches <= 2).length.toLocaleString()}</div><div class="k">1–2 mismatches</div></div>
         <div class="stat"><div class="n">${hits.filter(h => h.mismatches >= 3).length.toLocaleString()}</div><div class="k">3+ mismatches</div></div>
         <div class="stat"><div class="n">${chroms.size}</div><div class="k">sequences hit</div></div>
         ${annotated ? `<div class="stat"><div class="n">${hits.filter(h => h.feature === "exonic" && h.mismatches > 0).length.toLocaleString()}</div><div class="k">exonic off-targets</div></div>` : ""}
@@ -552,6 +592,8 @@ function renderTable() {
   const annotated = LAST.hits.some(h => h.feature);
   const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
                 ["sequence", "Matched site"], ["mismatches", "MM"]];
+  const hasBulge = LAST.hits.some(h => h.bulge_type);
+  if (hasBulge) head.push(["bulge_size", "Bulge"]);
   if (annotated) head.push(["gene", "Gene"], ["feature", "Region"]);
   const shown = rows.slice(0, 2000);
   $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
@@ -560,8 +602,9 @@ function renderTable() {
       <td>${esc(h.chrom)}</td>
       <td class="num">${h.position.toLocaleString()}</td>
       <td>${h.strand}</td>
-      <td class="seq">${seqHTML(h, gs, ge)}</td>
+      <td class="seq">${(() => { const [a, b] = guideRegion(h, params); return seqHTML(h, a, b); })()}</td>
       <td class="num">${h.mismatches}</td>
+      ${hasBulge ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
       ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
       </tr>`).join("")}</tbody></table>
     ${rows.length > shown.length ? `<div class="hint" style="padding:8px 10px">Showing the first 2,000 of ${rows.length.toLocaleString()} rows — download the CSV for all of them.</div>` : ""}`;
@@ -588,10 +631,13 @@ function downloadCSV() {
   const params = LAST.params;
   const annotated = LAST.hits.some(h => h.feature);
   const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
-                  "mismatches", "pam", "pam_class", "seed_mismatches"]
+                  "mismatches", "pam", "pam_class", "seed_mismatches",
+                  "bulge_type", "bulge_size", "bulge_position"]
                  .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
   const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
-      pamRegion(h, params), pamClass(h, params), seedMismatches(h, params)]
+      pamRegion(h, params), pamClass(h, params), seedMismatches(h, params),
+      h.bulge_type || "", h.bulge_size || 0,
+      h.bulge_position === null || h.bulge_position === undefined ? "" : h.bulge_position]
       .concat(annotated ? [h.gene || "", h.feature || "", h.nearest_gene || "",
                            h.distance_bp === null || h.distance_bp === undefined ? "" : h.distance_bp] : [])
       .join(","));
@@ -643,12 +689,14 @@ function drawMismatchChart(hits, maxmm) {
 
 function drawPositionChart(hits, params) {
   const L = params.guide_length;
-  const [gs] = guideRegion(null, params);
   const counts = new Array(L).fill(0);
-  hits.forEach(h => (h.mismatch_positions || []).forEach(p => {
-    const idx = p - gs;
-    if (idx >= 0 && idx < L) counts[idx]++;
-  }));
+  hits.forEach(h => {
+    const [gs] = guideRegion(h, params);
+    (h.mismatch_positions || []).forEach(p => {
+      const idx = p - gs;
+      if (idx >= 0 && idx < L) counts[idx]++;
+    });
+  });
   const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 32};
   const max = Math.max(1, ...counts);
   const bw = (w - pad.l - pad.r) / L;
@@ -702,6 +750,8 @@ $("ggtf").onchange = () => {
   const g = GENOMES.find(x => x.id === $("genome").value);
   if (g) { g.gtf = $("ggtf").value.trim(); saveGenomes(); }
 };
+["dnab", "rnab"].forEach(id => $(id).addEventListener("change", updateBulgeHint));
+updateBulgeHint();
 $("run").onclick = run;
 $("stop").onclick = stopRun;
 loadConfig().then(updatePattern);

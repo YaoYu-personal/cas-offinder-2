@@ -89,6 +89,8 @@ def run_job(job_id, params):
         queries = [(q["sequence"], q["mismatches"]) for q in params["queries"]]
         backend = params.get("backend", "auto")
         device = params.get("device", "C")
+        max_dna = int(params.get("dna_bulge") or 0)
+        max_rna = int(params.get("rna_bulge") or 0)
 
         binary = engine.find_binary(params.get("binary") or None)
         use_binary = backend == "binary" or (backend == "auto" and binary)
@@ -102,18 +104,29 @@ def run_job(job_id, params):
             with JOBS_LOCK:
                 JOBS[job_id]["proc"] = proc
 
+        with JOBS_LOCK:
+            cancel = JOBS[job_id]["cancel"]
+
         if use_binary:
             log("Running %s on device %s..." % (binary, device))
-            hits, out_log = engine.run_binary(binary, genome_path, pattern,
-                                              queries, device=device,
-                                              on_start=register)
         else:
             log("No binary available -- using the built-in Python search "
                 "(small genomes only, this is slow on hg38/mm39).")
-            with JOBS_LOCK:
-                cancel = JOBS[job_id]["cancel"]
-            hits, out_log = engine.run_python(genome_path, pattern, queries,
-                                              cancel=cancel)
+
+        pam = params["pam"]
+        side = params.get("pam_side", "3")
+        guides = params.get("guides") or []
+        if not guides:
+            # derive the protospacers from the padded queries
+            guides = [q["sequence"][:-len(pam)] if side == "3"
+                      else q["sequence"][len(pam):] for q in params["queries"]]
+
+        hits, out_log = engine.run_search(
+            genome_path, pam, side, guides,
+            params["queries"][0]["mismatches"] if params["queries"] else 0,
+            max_dna=max_dna, max_rna=max_rna,
+            binary=binary if use_binary else None, device=device,
+            on_start=register, progress=log, cancel=cancel)
 
         for line in out_log.splitlines():
             if line.strip():
@@ -294,6 +307,9 @@ class Handler(BaseHTTPRequestHandler):
                 "pam": data.get("pam") or "",
                 "pam_side": data.get("pam_side") or "3",
                 "gtf": data.get("gtf") or "",
+                "guides": [g.upper() for g in (data.get("guides") or [])],
+                "dna_bulge": int(data.get("dna_bulge") or 0),
+                "rna_bulge": int(data.get("rna_bulge") or 0),
             }
             with JOBS_LOCK:
                 JOBS[job_id] = {"state": "running", "log": [], "params": params,
