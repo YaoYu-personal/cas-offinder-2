@@ -114,6 +114,30 @@ def find_binary(explicit=None):
     return None
 
 
+def kill_process(proc):
+    """Stop a running search and everything it spawned."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            import signal
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        else:
+            proc.terminate()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def list_devices(binary):
     """Run the binary with no arguments to get its device list + version."""
     try:
@@ -138,17 +162,40 @@ def list_devices(binary):
     return {"ok": True, "version": version, "devices": devices, "raw": text}
 
 
-def run_binary(binary, genome_path, pattern, queries, device="C", timeout=3600):
-    """Run Cas-OFFinder and return (hits, log)."""
+class Cancelled(Exception):
+    """Raised when a search was stopped from the UI."""
+
+
+def run_binary(binary, genome_path, pattern, queries, device="C", timeout=3600,
+               on_start=None):
+    """Run Cas-OFFinder and return (hits, log).
+
+    on_start, if given, is called with the Popen object so the caller can stop
+    the search later.
+    """
     tmpdir = tempfile.mkdtemp(prefix="offinder-")
     in_path = os.path.join(tmpdir, "input.txt")
     out_path = os.path.join(tmpdir, "output.txt")
     with open(in_path, "w") as fh:
         fh.write(build_input_file(genome_path, pattern, queries))
 
-    proc = subprocess.run([binary, in_path, device, out_path],
-                          capture_output=True, text=True, timeout=timeout)
-    log = (proc.stderr or "") + (proc.stdout or "")
+    popen_kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+                    "text": True}
+    if os.name == "posix":
+        # own process group, so stopping kills the whole search, not just the
+        # shell that started it
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen([binary, in_path, device, out_path], **popen_kwargs)
+    if on_start:
+        on_start(proc)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_process(proc)
+        raise
+    log = (stderr or "") + (stdout or "")
+    if proc.returncode is not None and proc.returncode < 0:
+        raise Cancelled("Search stopped.")
     if proc.returncode != 0:
         raise RuntimeError("cas-offinder exited with code %d:\n%s"
                            % (proc.returncode, log.strip()))
@@ -193,10 +240,12 @@ def _compile_pattern(pattern):
 
 
 def _scan(seq, chrom, offset, pattern_sets, queries_sets, queries_raw,
-          thresholds, strand, hits, limit):
+          thresholds, strand, hits, limit, cancel=None):
     plen = len(pattern_sets)
     n = len(seq)
     for i in range(n - plen + 1):
+        if cancel is not None and (i & 0xFFFF) == 0 and cancel.is_set():
+            raise Cancelled("Search stopped.")
         window = seq[i:i + plen]
         ok = True
         for j, allowed in enumerate(pattern_sets):
@@ -237,7 +286,7 @@ def _scan(seq, chrom, offset, pattern_sets, queries_sets, queries_raw,
                     return
 
 
-def run_python(genome_path, pattern, queries, limit=200000):
+def run_python(genome_path, pattern, queries, limit=200000, cancel=None):
     """Pure-Python equivalent of the Cas-OFFinder search. Small genomes only."""
     pattern_sets = _compile_pattern(pattern)
     queries_raw = [q[0].upper() for q in queries]
@@ -248,9 +297,9 @@ def run_python(genome_path, pattern, queries, limit=200000):
     for chrom, seq in read_fasta(genome_path):
         log_lines.append("Scanning %s (%d bp)..." % (chrom, len(seq)))
         _scan(seq, chrom, 0, pattern_sets, queries_sets, queries_raw,
-              thresholds, "+", hits, limit)
+              thresholds, "+", hits, limit, cancel)
         _scan(revcomp(seq), chrom, 0, pattern_sets, queries_sets, queries_raw,
-              thresholds, "-", hits, limit)
+              thresholds, "-", hits, limit, cancel)
         if len(hits) >= limit:
             log_lines.append("Hit limit of %d reached, stopping." % limit)
             break

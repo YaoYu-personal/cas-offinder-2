@@ -39,6 +39,13 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   mismatches fall with the seed region highlighted, hits per chromosome, and a
   sortable, filterable table with CSV download.
 
+## Stopping a search
+
+A running search can be stopped from the page with the Stop button. That kills the
+Cas-OFFinder process group, so nothing is left running in the background, and the
+server stays up for the next search. Ctrl+C on the server does the same before it
+exits, so a search is never orphaned.
+
 ## Search backends
 
 The app looks for a compiled `cas-offinder` executable in this folder, the parent

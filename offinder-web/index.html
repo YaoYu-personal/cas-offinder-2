@@ -165,6 +165,7 @@
     </div>
 
     <button class="primary" id="run">Search for off-targets</button>
+    <button class="primary" id="stop" style="display:none;background:var(--bad);border-color:var(--bad);color:#2a0f0e">Stop search</button>
     <div class="hint" id="runhint" style="text-align:center"></div>
   </aside>
 
@@ -197,6 +198,7 @@ const $ = id => document.getElementById(id);
 let CONFIG = {genomes: [], binary: null, devices: []};
 let GENOMES = [];
 let LAST = null;
+let JOB = null;
 let SORT = {key: "mismatches", dir: 1};
 let FILTER = {text: "", maxmm: null};
 
@@ -312,7 +314,10 @@ async function run() {
     pam_side: p.side,
     gtf: (g && g.gtf) || ""
   };
-  $("run").disabled = true;
+  $("run").style.display = "none";
+  $("stop").style.display = "";
+  $("stop").disabled = false;
+  $("stop").textContent = "Stop search";
   $("runhint").innerHTML = '<span class="spin"></span> starting…';
   $("placeholder").style.display = "none";
   $("logcard").style.display = "";
@@ -322,13 +327,27 @@ async function run() {
     headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json();
   if (d.error) {
-    $("run").disabled = false; $("runhint").textContent = "";
+    showRunButton(); $("runhint").textContent = "";
     $("log").textContent = d.error; $("logcard").classList.add("err");
     $("runstate").textContent = "Could not start";
     return;
   }
   $("logcard").classList.remove("err");
+  JOB = d.job;
   poll(d.job, body, g ? g.name : "");
+}
+
+function showRunButton() {
+  $("run").style.display = "";
+  $("run").disabled = false;
+  $("stop").style.display = "none";
+}
+
+async function stopRun() {
+  if (!JOB) return;
+  $("stop").disabled = true;
+  $("stop").textContent = "Stopping…";
+  await fetch("/api/stop/" + JOB, {method: "POST"});
 }
 
 function poll(job, body, genomeName) {
@@ -342,7 +361,11 @@ function poll(job, body, genomeName) {
       setTimeout(tick, 700);
       return;
     }
-    $("run").disabled = false; $("runhint").textContent = "";
+    showRunButton(); $("runhint").textContent = "";
+    if (d.state === "stopped") {
+      $("runstate").textContent = "Stopped";
+      return;
+    }
     if (d.state === "error") {
       $("runstate").textContent = "Failed";
       $("logcard").classList.add("err");
@@ -665,6 +688,7 @@ $("ggtf").onchange = () => {
   if (g) { g.gtf = $("ggtf").value.trim(); saveGenomes(); }
 };
 $("run").onclick = run;
+$("stop").onclick = stopRun;
 loadConfig().then(updatePattern);
 </script>
 </body>

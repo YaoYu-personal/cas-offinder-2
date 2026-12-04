@@ -8,8 +8,10 @@ Standard library only -- no pip install needed. Start it with:
 then open http://127.0.0.1:8765 in a browser.
 """
 
+import atexit
 import json
 import os
+import signal
 import socketserver
 import sys
 import threading
@@ -96,14 +98,22 @@ def run_job(job_id, params):
                 "No cas-offinder executable found. Build it from the source in "
                 "the parent folder, or set the path in the Settings panel.")
 
+        def register(proc):
+            with JOBS_LOCK:
+                JOBS[job_id]["proc"] = proc
+
         if use_binary:
             log("Running %s on device %s..." % (binary, device))
             hits, out_log = engine.run_binary(binary, genome_path, pattern,
-                                              queries, device=device)
+                                              queries, device=device,
+                                              on_start=register)
         else:
             log("No binary available -- using the built-in Python search "
                 "(small genomes only, this is slow on hg38/mm39).")
-            hits, out_log = engine.run_python(genome_path, pattern, queries)
+            with JOBS_LOCK:
+                cancel = JOBS[job_id]["cancel"]
+            hits, out_log = engine.run_python(genome_path, pattern, queries,
+                                              cancel=cancel)
 
         for line in out_log.splitlines():
             if line.strip():
@@ -125,8 +135,16 @@ def run_job(job_id, params):
             JOBS[job_id]["hits"] = hits
             JOBS[job_id]["state"] = "done"
         log("Done: %d sites." % len(hits))
+    except engine.Cancelled:
+        with JOBS_LOCK:
+            JOBS[job_id]["state"] = "stopped"
+            JOBS[job_id]["log"].append("Search stopped.")
     except Exception as exc:
         with JOBS_LOCK:
+            if JOBS.get(job_id, {}).get("stopping"):
+                JOBS[job_id]["state"] = "stopped"
+                JOBS[job_id]["log"].append("Search stopped.")
+                return
             JOBS[job_id]["state"] = "error"
             JOBS[job_id]["error"] = str(exc)
             JOBS[job_id]["log"].append("ERROR: %s" % exc)
@@ -216,6 +234,24 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"genomes": [genome_status(g) for g in genomes]})
             return
 
+        if path.startswith("/api/stop/"):
+            job_id = path.rsplit("/", 1)[-1]
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if not job:
+                    self._send_json({"error": "unknown job"}, 404)
+                    return
+                if job["state"] != "running":
+                    self._send_json({"state": job["state"]})
+                    return
+                job["stopping"] = True
+                job["cancel"].set()
+                proc = job.get("proc")
+                job["log"].append("Stopping...")
+            engine.kill_process(proc)
+            self._send_json({"state": "stopping"})
+            return
+
         if path == "/api/run":
             problems = []
             pattern = (data.get("pattern") or "").upper()
@@ -257,7 +293,9 @@ class Handler(BaseHTTPRequestHandler):
                 "gtf": data.get("gtf") or "",
             }
             with JOBS_LOCK:
-                JOBS[job_id] = {"state": "running", "log": [], "params": params}
+                JOBS[job_id] = {"state": "running", "log": [], "params": params,
+                                "proc": None, "stopping": False,
+                                "cancel": threading.Event()}
             threading.Thread(target=run_job, args=(job_id, params), daemon=True).start()
             self._send_json({"job": job_id})
             return
@@ -265,11 +303,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
+def stop_all_jobs(*_args):
+    with JOBS_LOCK:
+        jobs = list(JOBS.values())
+    for job in jobs:
+        if job.get("state") == "running":
+            job["stopping"] = True
+            cancel = job.get("cancel")
+            if cancel:
+                cancel.set()
+            engine.kill_process(job.get("proc"))
+
+
 def main():
     port = int(os.environ.get("PORT", "8765"))
     if not os.path.isfile(GENOMES_PATH):
         save_genomes(DEFAULT_GENOMES)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    atexit.register(stop_all_jobs)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, lambda *a: (stop_all_jobs(), sys.exit(0)))
+        except (ValueError, OSError):
+            pass
     url = "http://127.0.0.1:%d/" % port
     sys.stderr.write("Cas-OFFinder web app running at %s\n" % url)
     sys.stderr.write("Press Ctrl+C to stop.\n")
@@ -278,6 +334,7 @@ def main():
             threading.Timer(0.8, lambda: webbrowser.open(url)).start()
         httpd.serve_forever()
     except KeyboardInterrupt:
+        stop_all_jobs()
         sys.stderr.write("\nStopped.\n")
 
 
