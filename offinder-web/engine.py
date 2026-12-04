@@ -515,6 +515,8 @@ def _dedupe(hits, pam_side="3"):
         if ra != rb:
             parent[rb] = ra
 
+    max_reach = max([h.get("bulge_size") or 0 for h in hits] or [0])
+
     by_contig = {}
     for i, h in enumerate(hits):
         by_contig.setdefault((h["chrom"], h["strand"]), []).append(i)
@@ -528,7 +530,9 @@ def _dedupe(hits, pam_side="3"):
                 hb = hits[idxs[b]]
                 anchor_b = _anchor(hb, pam_side)
                 reach = max(ha.get("bulge_size") or 0, hb.get("bulge_size") or 0)
-                if anchor_b - anchor_a > max(reach, 2):
+                if anchor_b - anchor_a > max_reach:
+                    # no later hit can be within reach of this one either,
+                    # whatever its own bulge size
                     break
                 if (abs(anchor_b - anchor_a) <= reach
                         and abs(hb["position"] - ha["position"]) <= reach):

@@ -254,12 +254,24 @@ function updatePattern() {
   return {pattern, len, pam, side, guides};
 }
 
-function updateBulgeHint() {
+function updateBulgeHint(fromUser) {
   const d = parseInt($("dnab").value, 10), r = parseInt($("rnab").value, 10);
   const passes = 1 + d + r;
-  $("bulgehint").textContent = passes === 1
+  const mm = parseInt($("mm").value || "0", 10);
+  let note = passes === 1
     ? "Mismatches only — one pass over the genome."
     : `${passes} passes over the genome (one per window length), so roughly ${passes}× the run time.`;
+
+  // A bulge shortens the compared window, so a high mismatch limit on top of
+  // a bulge matches almost anything: on hg38 one guide gave 683 sites at 2
+  // mismatches and 14,927 at 3. Default to 2 and let it be raised on purpose.
+  if (fromUser && passes > 1 && mm > 2) {
+    $("mm").value = 2;
+    note += " Mismatch limit set to 2, which is the sensible default with bulges — raise it if you mean to.";
+  } else if (passes > 1 && mm > 2) {
+    note += " With a bulge, a mismatch limit above 2 returns mostly weak matches.";
+  }
+  $("bulgehint").textContent = note;
 }
 
 function queriesFor(p, mm) {
@@ -757,8 +769,9 @@ $("ggtf").onchange = () => {
   const g = GENOMES.find(x => x.id === $("genome").value);
   if (g) { g.gtf = $("ggtf").value.trim(); saveGenomes(); }
 };
-["dnab", "rnab"].forEach(id => $(id).addEventListener("change", updateBulgeHint));
-updateBulgeHint();
+["dnab", "rnab"].forEach(id => $(id).addEventListener("change", () => updateBulgeHint(true)));
+$("mm").addEventListener("input", () => updateBulgeHint(false));
+updateBulgeHint(false);
 $("run").onclick = run;
 $("stop").onclick = stopRun;
 loadConfig().then(updatePattern);

@@ -38,7 +38,10 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   bulge size — which merges siblings without touching neighbouring protospacers.
   The alignment with fewest total edits is reported, an unbulged one winning
   ties, and any alternative alignment is noted beside it. Each extra bulge size costs
-  one more pass over the genome.
+  one more pass over the genome. Turning a bulge on drops the mismatch limit to
+  2, because a bulge shortens the compared window and a higher limit then matches
+  almost anything: one guide on hg38 returned 683 sites at 2 mismatches and
+  14,927 at 3, almost all of the difference being 18-mers with 3 mismatches.
 * **Gene annotation** — optionally give each genome a RefSeq GTF. Hits then carry
   the gene they fall in and whether the overlap is exonic, intronic or intergenic
   (with the nearest gene and distance for intergenic sites). The GTF is parsed once
