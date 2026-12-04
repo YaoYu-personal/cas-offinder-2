@@ -261,7 +261,7 @@ function updatePattern() {
 function updateBulgeHint() {
   const d = parseInt($("dnab").value, 10), r = parseInt($("rnab").value, 10);
   const budget = parseInt($("mm").value || "0", 10);
-  const pen = parseInt($("pen").value || "2", 10);
+  const pen = parseInt($("pen").value || "1", 10);
   const sizes = [0];
   for (let k = 1; k <= Math.max(d, r); k++) sizes.push(k);
 
@@ -363,7 +363,7 @@ async function run() {
     pam_side: p.side,
     gtf: (g && g.gtf) || "",
     guides: p.guides,
-    bulge_penalty: parseInt($("pen").value || "2", 10),
+    bulge_penalty: parseInt($("pen").value || "1", 10),
     dna_bulge: parseInt($("dnab").value, 10),
     rna_bulge: parseInt($("rnab").value, 10)
   };
@@ -473,7 +473,7 @@ const FEATURE_RANK = {exonic: 0, intronic: 1, intergenic: 2};
 function isOnTarget(h) { return h.mismatches === 0 && !h.bulge_type; }
 
 function hitScore(h, params) {
-  return h.mismatches + (params.bulge_penalty || 2) * (h.bulge_size || 0);
+  return h.mismatches + (params.bulge_penalty == null ? 1 : params.bulge_penalty) * (h.bulge_size || 0);
 }
 
 function rankHits(hits, params) {
@@ -547,7 +547,7 @@ function renderResults() {
   el.innerHTML = `
     <div class="card">
       <h3>${hits.length.toLocaleString()} candidate sites</h3>
-      <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · difference budget ${params.queries[0].mismatches}${(params.dna_bulge || params.rna_bulge) ? `, bulge penalty ${params.bulge_penalty || 2}/nt` : ""}</div>
+      <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · difference budget ${params.queries[0].mismatches}${(params.dna_bulge || params.rna_bulge) ? `, bulge penalty ${params.bulge_penalty == null ? 1 : params.bulge_penalty}/nt` : ""}</div>
       <div class="stats">
         <div class="stat"><div class="n">${perfect}</div><div class="k">on-target (0 mm)</div></div>
         ${hasBulgeTop ? `<div class="stat"><div class="n">${hits.filter(h => h.bulge_type).length.toLocaleString()}</div><div class="k">with a bulge</div></div>` : ""}

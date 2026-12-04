@@ -487,7 +487,7 @@ def _anchor(h, pam_side):
     return h["position"] if h["strand"] == "+" else end
 
 
-def score(h, penalty=2):
+def score(h, penalty=1):
     """Weighted difference count: a mismatch costs 1, a bulge `penalty` per nt."""
     return h["mismatches"] + penalty * (h.get("bulge_size") or 0)
 
@@ -504,7 +504,7 @@ def _compatible(ha, hb, pam_side):
             and abs(ha["position"] - hb["position"]) <= reach)
 
 
-def _dedupe(hits, pam_side="3", penalty=2):
+def _dedupe(hits, pam_side="3", penalty=1):
     """Collapse alternative alignments of one site, keep genuinely distinct ones.
 
     Hits are clustered by complete linkage: a hit joins a cluster only when it
@@ -561,7 +561,7 @@ def _dedupe(hits, pam_side="3", penalty=2):
 
 def run_search(genome_path, pam, pam_side, guides, mismatches,
                max_dna=0, max_rna=0, binary=None, device="C",
-               on_start=None, progress=None, cancel=None, penalty=2):
+               on_start=None, progress=None, cancel=None, penalty=1):
     """Run the whole search, including bulge passes, and return merged hits.
 
     Each distinct window length needs its own Cas-OFFinder run, because the
