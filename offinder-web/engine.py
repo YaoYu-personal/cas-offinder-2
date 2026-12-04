@@ -480,13 +480,7 @@ def bulge_variants(guide, pam, pam_side, max_dna, max_rna):
 
 
 def _anchor(h, pam_side):
-    """Coordinate of the PAM end of a hit.
-
-    Bulge variants of the same site start at different offsets but share the
-    PAM, so anchoring on the PAM is what identifies one genomic site. Without
-    this, a bulged window that is really the on-target shifted by one base
-    would be reported as a separate off-target.
-    """
+    """Coordinate of the PAM end of a hit."""
     end = h["position"] + len(h["sequence"])
     if pam_side == "3":
         return end if h["strand"] == "+" else h["position"]
@@ -496,21 +490,49 @@ def _anchor(h, pam_side):
 def _dedupe(hits, pam_side="3"):
     """Keep the best explanation of each genomic site.
 
-    The same site turns up from several bulge variants. A site explained
-    without a bulge always wins; otherwise fewer mismatches wins, then the
-    smaller bulge.
+    The same site turns up from several bulge variants, and the variants do
+    not line up on a single coordinate: a bulge changes the window length, so
+    sibling alignments can share a start but end at different places, or share
+    the PAM but start at different places. Hits are therefore grouped when
+    they agree on *either* the window start or the PAM coordinate, by union
+    over both keys.
+
+    Within a group, a site explained without a bulge wins; otherwise fewer
+    edits wins (mismatches plus bulge length), then fewer mismatches.
     """
+    parent = {}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i, h in enumerate(hits):
+        parent.setdefault(i, i)
+        for key in (("s", h["chrom"], h["strand"], h["position"]),
+                    ("p", h["chrom"], h["strand"], _anchor(h, pam_side))):
+            parent.setdefault(key, key)
+            union(key, i)
+
     best = {}
-    for h in hits:
-        key = (h["chrom"], h["strand"], _anchor(h, pam_side))
+    for i, h in enumerate(hits):
+        root = find(i)
         rank = (0 if not h.get("bulge_type") else 1,
+                h["mismatches"] + (h.get("bulge_size") or 0),
                 h["mismatches"], h.get("bulge_size") or 0)
-        cur = best.get(key)
+        cur = best.get(root)
         if cur is None or rank < cur[0]:
-            best[key] = (rank, h)
+            best[root] = (rank, h)
+
     out = [v[1] for v in best.values()]
-    out.sort(key=lambda h: (h["mismatches"], h.get("bulge_size") or 0,
-                            h["chrom"], h["position"]))
+    out.sort(key=lambda h: (h["mismatches"] + (h.get("bulge_size") or 0),
+                            h["mismatches"], h["chrom"], h["position"]))
     return out
 
 

@@ -453,6 +453,7 @@ function isOnTarget(h) { return h.mismatches === 0 && !h.bulge_type; }
 
 function rankHits(hits, params) {
   return hits.filter(h => !isOnTarget(h)).slice().sort((a, b) =>
+    (a.mismatches + (a.bulge_size || 0)) - (b.mismatches + (b.bulge_size || 0)) ||
     a.mismatches - b.mismatches ||
     (pamClass(a, params) === "NGG" ? 0 : 1) - (pamClass(b, params) === "NGG" ? 0 : 1) ||
     (a.bulge_size || 0) - (b.bulge_size || 0) ||
@@ -496,7 +497,7 @@ function renderResults() {
   const shortlist = `
     <div class="card">
       <h3>Most plausible off-targets</h3>
-      <div class="cap">Ranked by mismatch count, then canonical NGG PAM, then gene context.
+      <div class="cap">Ranked by total edits (mismatches plus bulge length), then canonical NGG PAM, then gene context.
         A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.</div>
       ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
           `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
