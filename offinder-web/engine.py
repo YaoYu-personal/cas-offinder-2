@@ -487,78 +487,67 @@ def _anchor(h, pam_side):
     return h["position"] if h["strand"] == "+" else end
 
 
+def _compatible(ha, hb, pam_side):
+    """True when two hits can be alternative alignments of one site.
+
+    A DNA bulge grows the search window and an RNA bulge shrinks it, so
+    between two bulged readings of the same site the shifts add. Neither the
+    start nor the PAM can move further than the bulges account for.
+    """
+    reach = (ha.get("bulge_size") or 0) + (hb.get("bulge_size") or 0)
+    return (abs(_anchor(ha, pam_side) - _anchor(hb, pam_side)) <= reach
+            and abs(ha["position"] - hb["position"]) <= reach)
+
+
 def _dedupe(hits, pam_side="3"):
     """Collapse alternative alignments of one site, keep genuinely distinct ones.
 
-    A DNA bulge grows the window and an RNA bulge shrinks it, so between two
-    bulged explanations of one site the shifts add: two hits describe the same
-    site when their starts and their PAM coordinates each differ by no more
-    than the sum of their bulge sizes. That merges sibling alignments without
-    touching neighbouring protospacers, which sit further apart than any pair
-    of bulges can account for.
+    Hits are clustered by complete linkage: a hit joins a cluster only when it
+    is a possible alternative alignment of *every* member, never merely of the
+    nearest one. Single linkage would chain — a run of sites 4 bp apart, each
+    within reach of the next, would weld into one cluster spanning far more
+    than any bulge can explain, which is most likely exactly in the
+    repeat-rich regions where a guide needs the most care.
 
     The member kept is the one with fewest total edits (mismatches plus bulge
     length), then fewest mismatches, so where an unbulged 3-mismatch reading
     ties with a bulged 2-mismatch one the bulged alignment is shown: it is the
-    more concerning explanation of the same site. Discarded members are kept
-    on the hit as `alternatives`.
+    more concerning explanation of the same site. The discarded readings are
+    kept on the hit as `alternatives`, with their positions, so a merge can be
+    audited afterwards.
     """
-    parent = list(range(len(hits)))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a, b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    max_reach = max([h.get("bulge_size") or 0 for h in hits] or [0])
-
-    by_contig = {}
-    for i, h in enumerate(hits):
-        by_contig.setdefault((h["chrom"], h["strand"]), []).append(i)
-
-    for idxs in by_contig.values():
-        idxs.sort(key=lambda i: _anchor(hits[i], pam_side))
-        for a in range(len(idxs)):
-            ha = hits[idxs[a]]
-            anchor_a = _anchor(ha, pam_side)
-            for b in range(a + 1, len(idxs)):
-                hb = hits[idxs[b]]
-                anchor_b = _anchor(hb, pam_side)
-                reach = (ha.get("bulge_size") or 0) + (hb.get("bulge_size") or 0)
-                if anchor_b - anchor_a > 2 * max_reach:
-                    # no later hit can be within reach of this one either,
-                    # whatever its own bulge size
-                    break
-                if (abs(anchor_b - anchor_a) <= reach
-                        and abs(hb["position"] - ha["position"]) <= reach):
-                    union(idxs[a], idxs[b])
-
     def rank(h):
         return (h["mismatches"] + (h.get("bulge_size") or 0),
                 h["mismatches"],
                 1 if h.get("bulge_type") else 0,
                 h.get("bulge_size") or 0)
 
-    groups = {}
-    for i, h in enumerate(hits):
-        groups.setdefault(find(i), []).append(h)
+    by_contig = {}
+    for h in hits:
+        by_contig.setdefault((h["chrom"], h["strand"]), []).append(h)
 
     out = []
-    for members in groups.values():
-        members.sort(key=rank)
-        best = members[0]
-        others = [{"bulge_type": m.get("bulge_type"),
-                   "bulge_size": m.get("bulge_size") or 0,
-                   "mismatches": m["mismatches"]}
-                  for m in members[1:]]
-        best["alternatives"] = others
-        out.append(best)
+    for group in by_contig.values():
+        group.sort(key=lambda h: _anchor(h, pam_side))
+        clusters = []
+        for h in group:
+            for members in clusters:
+                if all(_compatible(h, m, pam_side) for m in members):
+                    members.append(h)
+                    break
+            else:
+                clusters.append([h])
+
+        for members in clusters:
+            members.sort(key=rank)
+            best = members[0]
+            best["alternatives"] = [
+                {"bulge_type": m.get("bulge_type"),
+                 "bulge_size": m.get("bulge_size") or 0,
+                 "mismatches": m["mismatches"],
+                 "position": m["position"]}
+                for m in members[1:]]
+            out.append(best)
 
     out.sort(key=lambda h: (h["mismatches"] + (h.get("bulge_size") or 0),
                             h["mismatches"], h["chrom"], h["position"]))

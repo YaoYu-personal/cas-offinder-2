@@ -36,9 +36,10 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   window and an RNA bulge shrinks it, so between two bulged readings of one site
   the shifts add: hits are the same site when their starts and their PAM
   coordinates each differ by no more than the sum of their bulge sizes, which
-  merges siblings without touching neighbouring protospacers. The alignment with
-  fewest total edits is reported, fewest mismatches breaking ties, and any
-  alternative alignment is noted beside it. Each extra bulge size costs
+  merges siblings without touching neighbouring protospacers. Clustering is
+  complete-linkage, so a run of nearby sites cannot chain into one. The
+  alignment with fewest total edits is reported, fewest mismatches breaking
+  ties, and the discarded readings are kept with their positions. Each extra bulge size costs
   one more pass over the genome. Turning a bulge on drops the mismatch limit to
   2, because a bulge shortens the compared window and a higher limit then matches
   almost anything: one guide on hg38 returned 683 sites at 2 mismatches and
