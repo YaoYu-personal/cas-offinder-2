@@ -130,8 +130,12 @@ def run_job(job_id, params):
             on_start=register, progress=log, cancel=cancel, penalty=penalty)
 
         for line in out_log.splitlines():
-            if line.strip():
-                log(line.strip())
+            line = line.strip()
+            # the binary prints a line per genome chunk; it is pure noise and
+            # it used to push the pass headers out of the visible log
+            if not line or "in chunk #" in line:
+                continue
+            log(line)
 
         gtf = params.get("gtf") or ""
         if gtf and hits:
