@@ -148,7 +148,10 @@ def run_job(job_id, params):
             JOBS[job_id]["state"] = "error"
             JOBS[job_id]["error"] = str(exc)
             JOBS[job_id]["log"].append("ERROR: %s" % exc)
-        traceback.print_exc()
+        if not isinstance(exc, RuntimeError):
+            # a RuntimeError here is an expected, reported condition (bad
+            # device, bad input); anything else is worth a traceback
+            traceback.print_exc()
 
 
 class Handler(BaseHTTPRequestHandler):
