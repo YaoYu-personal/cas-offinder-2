@@ -199,6 +199,13 @@ def run_binary(binary, genome_path, pattern, queries, device="C", timeout=3600,
     if proc.returncode != 0:
         raise RuntimeError("cas-offinder exited with code %d:\n%s"
                            % (proc.returncode, log.strip()))
+    if "No OpenCL devices found" in log:
+        # the binary exits 0 for an accelerator request with no accelerator,
+        # which would otherwise look like a search that simply found nothing
+        raise RuntimeError(
+            "No OpenCL device of type '%s' is available on this machine, so "
+            "nothing was searched. Pick a device type that is listed as "
+            "available." % device)
     text = ""
     if os.path.isfile(out_path):
         with open(out_path) as fh:

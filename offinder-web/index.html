@@ -288,6 +288,21 @@ async function loadConfig() {
   GENOMES = CONFIG.genomes;
   $("genome").innerHTML = GENOMES.map(g => `<option value="${g.id}">${g.name}</option>`).join("");
   renderGenomeStatus();
+  // only offer device types the binary actually reports
+  const kinds = new Set((CONFIG.devices || []).map(d => d.type));
+  [["C", "CPU"], ["G", "GPU"], ["A", "Accelerator"]].forEach(([val, label]) => {
+    const opt = $("device").querySelector(`option[value="${val}"]`);
+    if (!opt) return;
+    const have = kinds.has(label.toUpperCase()) || (label === "Accelerator" && kinds.has("ACCELERATOR"));
+    if (CONFIG.binary && !have) {
+      opt.disabled = true;
+      opt.textContent = label + " — none detected";
+    } else {
+      opt.disabled = false;
+      opt.textContent = label;
+    }
+  });
+
   const bs = $("binstatus");
   if (CONFIG.binary) {
     const dev = (CONFIG.devices || []).length;
