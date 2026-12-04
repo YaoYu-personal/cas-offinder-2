@@ -91,7 +91,8 @@ def run_job(job_id, params):
         device = params.get("device", "C")
         max_dna = int(params.get("dna_bulge") or 0)
         max_rna = int(params.get("rna_bulge") or 0)
-        penalty = int(params.get("bulge_penalty") or 1)
+        pen = params.get("bulge_penalty")
+        penalty = 1 if pen is None else int(pen)
 
         binary = engine.find_binary(params.get("binary") or None)
         use_binary = backend == "binary" or (backend == "auto" and binary)
@@ -313,7 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 "pam_side": data.get("pam_side") or "3",
                 "gtf": data.get("gtf") or "",
                 "guides": [g.upper() for g in (data.get("guides") or [])],
-                "bulge_penalty": int(data.get("bulge_penalty") or 1),
+                "bulge_penalty": (1 if data.get("bulge_penalty") is None
+                                  else int(data.get("bulge_penalty"))),
                 "dna_bulge": int(data.get("dna_bulge") or 0),
                 "rna_bulge": int(data.get("rna_bulge") or 0),
             }
