@@ -32,12 +32,13 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   that the genome lacks. Cas-OFFinder itself has no bulge support, so the app
   expands each guide into the bulged query set and runs one pass per window
   length, then merges the results and labels the bulge type, size and position.
-  Sibling alignments of one site are collapsed. A bulge of k bases can shift both
-  the window start and the PAM by at most k, so two hits are the same site when
-  their starts and their PAM coordinates each differ by no more than the larger
-  bulge size — which merges siblings without touching neighbouring protospacers.
-  The alignment with fewest total edits is reported, an unbulged one winning
-  ties, and any alternative alignment is noted beside it. Each extra bulge size costs
+  Sibling alignments of one site are collapsed. A DNA bulge grows the search
+  window and an RNA bulge shrinks it, so between two bulged readings of one site
+  the shifts add: hits are the same site when their starts and their PAM
+  coordinates each differ by no more than the sum of their bulge sizes, which
+  merges siblings without touching neighbouring protospacers. The alignment with
+  fewest total edits is reported, fewest mismatches breaking ties, and any
+  alternative alignment is noted beside it. Each extra bulge size costs
   one more pass over the genome. Turning a bulge on drops the mismatch limit to
   2, because a bulge shortens the compared window and a higher limit then matches
   almost anything: one guide on hg38 returned 683 sites at 2 mismatches and

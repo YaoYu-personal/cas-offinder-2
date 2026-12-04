@@ -490,17 +490,18 @@ def _anchor(h, pam_side):
 def _dedupe(hits, pam_side="3"):
     """Collapse alternative alignments of one site, keep genuinely distinct ones.
 
-    A bulge of k bases can shift both the window start and the PAM by at most
-    k, so two hits describe the same site when their starts and their PAM
-    coordinates each differ by no more than the larger of their bulge sizes.
-    That merges sibling alignments without touching neighbouring protospacers,
-    which sit further apart than any bulge can account for.
+    A DNA bulge grows the window and an RNA bulge shrinks it, so between two
+    bulged explanations of one site the shifts add: two hits describe the same
+    site when their starts and their PAM coordinates each differ by no more
+    than the sum of their bulge sizes. That merges sibling alignments without
+    touching neighbouring protospacers, which sit further apart than any pair
+    of bulges can account for.
 
     The member kept is the one with fewest total edits (mismatches plus bulge
-    length); an unbulged alignment wins ties, so a clean match is never
-    displaced by a bulged description of itself. Discarded members are kept on
-    the hit as `alternatives`, because a bulged alignment with materially
-    fewer mismatches is worth seeing even when another explanation is shown.
+    length), then fewest mismatches, so where an unbulged 3-mismatch reading
+    ties with a bulged 2-mismatch one the bulged alignment is shown: it is the
+    more concerning explanation of the same site. Discarded members are kept
+    on the hit as `alternatives`.
     """
     parent = list(range(len(hits)))
 
@@ -529,8 +530,8 @@ def _dedupe(hits, pam_side="3"):
             for b in range(a + 1, len(idxs)):
                 hb = hits[idxs[b]]
                 anchor_b = _anchor(hb, pam_side)
-                reach = max(ha.get("bulge_size") or 0, hb.get("bulge_size") or 0)
-                if anchor_b - anchor_a > max_reach:
+                reach = (ha.get("bulge_size") or 0) + (hb.get("bulge_size") or 0)
+                if anchor_b - anchor_a > 2 * max_reach:
                     # no later hit can be within reach of this one either,
                     # whatever its own bulge size
                     break
@@ -540,8 +541,9 @@ def _dedupe(hits, pam_side="3"):
 
     def rank(h):
         return (h["mismatches"] + (h.get("bulge_size") or 0),
+                h["mismatches"],
                 1 if h.get("bulge_type") else 0,
-                h["mismatches"], h.get("bulge_size") or 0)
+                h.get("bulge_size") or 0)
 
     groups = {}
     for i, h in enumerate(hits):
