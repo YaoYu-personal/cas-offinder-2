@@ -487,6 +487,11 @@ def _anchor(h, pam_side):
     return h["position"] if h["strand"] == "+" else end
 
 
+def score(h, penalty=2):
+    """Weighted difference count: a mismatch costs 1, a bulge `penalty` per nt."""
+    return h["mismatches"] + penalty * (h.get("bulge_size") or 0)
+
+
 def _compatible(ha, hb, pam_side):
     """True when two hits can be alternative alignments of one site.
 
@@ -499,7 +504,7 @@ def _compatible(ha, hb, pam_side):
             and abs(ha["position"] - hb["position"]) <= reach)
 
 
-def _dedupe(hits, pam_side="3"):
+def _dedupe(hits, pam_side="3", penalty=2):
     """Collapse alternative alignments of one site, keep genuinely distinct ones.
 
     Hits are clustered by complete linkage: a hit joins a cluster only when it
@@ -509,15 +514,15 @@ def _dedupe(hits, pam_side="3"):
     than any bulge can explain, which is most likely exactly in the
     repeat-rich regions where a guide needs the most care.
 
-    The member kept is the one with fewest total edits (mismatches plus bulge
-    length), then fewest mismatches, so where an unbulged 3-mismatch reading
-    ties with a bulged 2-mismatch one the bulged alignment is shown: it is the
-    more concerning explanation of the same site. The discarded readings are
+    The member kept is the one with the lowest weighted score (a mismatch
+    costs 1, a bulge `penalty` per nt), then fewest mismatches. The same score
+    decides the search limits and the ranking, so the tool cannot show one
+    order while having searched by another. The discarded readings are
     kept on the hit as `alternatives`, with their positions, so a merge can be
     audited afterwards.
     """
     def rank(h):
-        return (h["mismatches"] + (h.get("bulge_size") or 0),
+        return (score(h, penalty),
                 h["mismatches"],
                 1 if h.get("bulge_type") else 0,
                 h.get("bulge_size") or 0)
@@ -549,18 +554,22 @@ def _dedupe(hits, pam_side="3"):
                 for m in members[1:]]
             out.append(best)
 
-    out.sort(key=lambda h: (h["mismatches"] + (h.get("bulge_size") or 0),
-                            h["mismatches"], h["chrom"], h["position"]))
+    out.sort(key=lambda h: (score(h, penalty), h["mismatches"],
+                            h["chrom"], h["position"]))
     return out
 
 
 def run_search(genome_path, pam, pam_side, guides, mismatches,
                max_dna=0, max_rna=0, binary=None, device="C",
-               on_start=None, progress=None, cancel=None):
+               on_start=None, progress=None, cancel=None, penalty=2):
     """Run the whole search, including bulge passes, and return merged hits.
 
     Each distinct window length needs its own Cas-OFFinder run, because the
-    program requires every query in a run to be the same length.
+    program requires every query in a run to be the same length. Since one run
+    carries exactly one bulge size, the weighted budget turns straight into
+    that run's mismatch limit: `mismatches` is the total budget, a bulge costs
+    `penalty` per nt, and what is left is how many mismatches that pass may
+    spend. A pass whose bulge already exceeds the budget is not run at all.
     """
     def say(msg):
         if progress:
@@ -571,6 +580,9 @@ def run_search(genome_path, pam, pam_side, guides, mismatches,
     for guide in guides:
         for spacer_len, query, meta in bulge_variants(guide, pam, pam_side,
                                                       max_dna, max_rna):
+            cost = penalty * (meta.get("bulge_size") or 0)
+            if cost > mismatches:
+                continue        # this bulge alone spends the whole budget
             full = query + pad if pam_side == "3" else pad + query
             by_length.setdefault(spacer_len, {})[full] = meta
 
@@ -581,10 +593,14 @@ def run_search(genome_path, pam, pam_side, guides, mismatches,
             raise Cancelled("Search stopped.")
         pattern = ("N" * spacer_len + pam) if pam_side == "3" else (pam + "N" * spacer_len)
         kinds = set((m["bulge_type"] or "no bulge") for m in queries.values())
-        say("Pass %d of %d: %d nt window (%s), %d queries..."
-            % (n, len(by_length), spacer_len, ", ".join(sorted(kinds)), len(queries)))
+        bulge_cost = penalty * max((m.get("bulge_size") or 0)
+                                   for m in queries.values())
+        limit = max(0, mismatches - bulge_cost)
+        say("Pass %d of %d: %d nt window (%s), %d queries, up to %d mismatch%s..."
+            % (n, len(by_length), spacer_len, ", ".join(sorted(kinds)),
+               len(queries), limit, "" if limit == 1 else "es"))
 
-        qlist = [(q, mismatches) for q in queries]
+        qlist = [(q, limit) for q in queries]
         if binary:
             hits, log = run_binary(binary, genome_path, pattern, qlist,
                                    device=device, on_start=on_start)
@@ -601,7 +617,7 @@ def run_search(genome_path, pam, pam_side, guides, mismatches,
         all_hits.extend(hits)
         say("Pass %d found %d raw sites." % (n, len(hits)))
 
-    merged = _dedupe(all_hits, pam_side)
+    merged = _dedupe(all_hits, pam_side, penalty)
     if len(by_length) > 1:
         say("Merged %d raw sites into %d distinct sites."
             % (len(all_hits), len(merged)))

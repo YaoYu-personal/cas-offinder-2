@@ -40,10 +40,18 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   complete-linkage, so a run of nearby sites cannot chain into one. The
   alignment with fewest total edits is reported, fewest mismatches breaking
   ties, and the discarded readings are kept with their positions. Each extra bulge size costs
-  one more pass over the genome. Turning a bulge on drops the mismatch limit to
-  2, because a bulge shortens the compared window and a higher limit then matches
-  almost anything: one guide on hg38 returned 683 sites at 2 mismatches and
-  14,927 at 3, almost all of the difference being 18-mers with 3 mismatches.
+  one more pass over the genome.
+* **Weighted difference budget** — instead of a flat mismatch limit, one budget
+  is spent across both kinds of difference: a mismatch costs 1, a bulge costs a
+  penalty per nt (2 by default). Each pass searches one bulge size, so the
+  budget turns straight into that pass's mismatch limit — with a budget of 4, an
+  unbulged window may spend 4 mismatches, a 1 nt bulge 2, and a 2 nt bulge none.
+  A bulge size that alone exceeds the budget is not searched at all, which also
+  saves a genome pass. This is what keeps bulge output readable: the same guide
+  on hg38 gave 14,927 sites under a flat 3-mismatch limit, almost all of them
+  18-mers matching with 3 mismatches. The same score ranks the results and
+  chooses between alternative alignments, so the tool never shows one order
+  while having searched by another.
 * **Gene annotation** — optionally give each genome a RefSeq GTF. Hits then carry
   the gene they fall in and whether the overlap is exonic, intronic or intergenic
   (with the nearest gene and distance for intergenic sites). The GTF is parsed once
