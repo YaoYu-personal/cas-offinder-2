@@ -91,6 +91,8 @@
            background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   .card { position: relative; }
+  .reportbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .reportbar .hint { margin: 0; }
   .exports { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
   .exports button {
     width: auto; padding: 3px 9px; font-size: 11px; cursor: pointer;
@@ -555,6 +557,11 @@ function renderResults() {
     </div>`;
 
   el.innerHTML = `
+    <div class="reportbar">
+      <button class="primary" id="reportpdf" style="width:auto">Export full report (PDF)</button>
+      <div class="hint">One PDF: the run log, summary, charts and the top ${REPORT_ROWS} sites.
+        Use Download CSV for every site.</div>
+    </div>
     <div class="card">
       <h3>${hits.length.toLocaleString()} candidate sites</h3>
       <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · difference budget ${params.queries[0].mismatches}${(params.dna_bulge || params.rna_bulge) ? `, bulge penalty ${params.bulge_penalty == null ? 1 : params.bulge_penalty}/nt` : ""}</div>
@@ -602,6 +609,7 @@ function renderResults() {
   addExportButtons(el);
   $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
   $("dl").onclick = downloadCSV;
+  $("reportpdf").onclick = () => exportReport($("reportpdf"));
   renderTable();
 }
 
@@ -622,8 +630,9 @@ function filteredHits() {
   });
 }
 
-function renderTable() {
-  const rows = filteredHits();
+function renderTable(rowsOverride, note) {
+  // rowsOverride is used by the report export, which shows a fixed top slice
+  const rows = rowsOverride || filteredHits();
   const params = LAST.params;
   const [gs, ge] = guideRegion(null, params);
   const annotated = LAST.hits.some(h => h.feature);
@@ -632,7 +641,7 @@ function renderTable() {
   const hasBulge = LAST.hits.some(h => h.bulge_type);
   if (hasBulge) head.push(["bulge_size", "Bulge"]);
   if (annotated) head.push(["gene", "Gene"], ["feature", "Region"]);
-  const shown = rows.slice(0, 2000);
+  const shown = rowsOverride ? rows : rows.slice(0, 2000);
   $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
       `<th data-k="${k}">${label}${SORT.key === k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
     <tbody>${shown.map(h => `<tr>
@@ -644,7 +653,8 @@ function renderTable() {
       ${hasBulge ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
       ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
       </tr>`).join("")}</tbody></table>
-    ${rows.length > shown.length ? `<div class="hint" style="padding:8px 10px">Showing the first 2,000 of ${rows.length.toLocaleString()} rows — download the CSV for all of them.</div>` : ""}`;
+    ${note ? `<div class="hint" style="padding:8px 10px">${esc(note)}</div>`
+      : rows.length > shown.length ? `<div class="hint" style="padding:8px 10px">Showing the first 2,000 of ${rows.length.toLocaleString()} rows — download the CSV for all of them.</div>` : ""}`;
   $("tablewrap").querySelectorAll("th").forEach(th => th.onclick = () => {
     const k = th.dataset.k;
     if (SORT.key === k) SORT.dir *= -1; else { SORT.key = k; SORT.dir = 1; }
@@ -945,13 +955,22 @@ function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+function canvasToJPEG(canvas, quality = 0.92) {
+  const raw = atob(canvas.toDataURL("image/jpeg", quality).split(",")[1]);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
 function pdfFromJPEG(jpegBytes, pxW, pxH, cssW, cssH) {
-  // A single-page PDF holding one JPEG, written by hand: PDF reads JPEG
-  // natively through DCTDecode, so no encoder is needed.
-  // the page is sized from CSS pixels, so a 2x canvas does not produce a page
-  // twice the sensible size; the image itself keeps its full resolution
-  const ptW = ((cssW || pxW) * 72 / 96).toFixed(2);
-  const ptH = ((cssH || pxH) * 72 / 96).toFixed(2);
+  return pdfFromJPEGs([{bytes: jpegBytes, pxW, pxH, cssW, cssH}]);
+}
+
+function pdfFromJPEGs(pages) {
+  // A PDF holding one JPEG per page, written by hand: PDF reads JPEG natively
+  // through DCTDecode, so no encoder is needed. Each page is sized from CSS
+  // pixels, so a 2x canvas does not produce a page twice the sensible size;
+  // the image itself keeps its full resolution.
   const enc = str => Uint8Array.from([...str].map(c => c.charCodeAt(0) & 0xff));
   const parts = [];
   let length = 0;
@@ -965,24 +984,33 @@ function pdfFromJPEG(jpegBytes, pxW, pxH, cssW, cssH) {
   const obj = (n, body) => { offsets[n] = length; push(`${n} 0 obj\n${body}\nendobj\n`); };
 
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] `
-       + `/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`);
-  const content = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
-  obj(4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  obj(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] `
+       + `/Count ${pages.length} >>`);
 
-  offsets[5] = length;
-  push(`5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} `
-     + `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `
-     + `/Length ${jpegBytes.length} >>\nstream\n`);
-  push(jpegBytes);
-  push("\nendstream\nendobj\n");
+  pages.forEach((pg, i) => {
+    const ptW = ((pg.cssW || pg.pxW) * 72 / 96).toFixed(2);
+    const ptH = ((pg.cssH || pg.pxH) * 72 / 96).toFixed(2);
+    const pageN = 3 + i * 3, contentN = 4 + i * 3, imageN = 5 + i * 3;
+    obj(pageN, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] `
+             + `/Resources << /XObject << /Im0 ${imageN} 0 R >> >> /Contents ${contentN} 0 R >>`);
+    const content = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
+    obj(contentN, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
 
+    offsets[imageN] = length;
+    push(`${imageN} 0 obj\n<< /Type /XObject /Subtype /Image `
+       + `/Width ${pg.pxW} /Height ${pg.pxH} `
+       + `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `
+       + `/Length ${pg.bytes.length} >>\nstream\n`);
+    push(pg.bytes);
+    push("\nendstream\nendobj\n");
+  });
+
+  const count = 2 + pages.length * 3;
   const xref = length;
-  let table = "xref\n0 6\n0000000000 65535 f \n";
-  for (let i = 1; i <= 5; i++) table += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  let table = `xref\n0 ${count + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= count; i++) table += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
   push(table);
-  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  push(`trailer\n<< /Size ${count + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 
   const out = new Uint8Array(length);
   let at = 0;
@@ -1010,11 +1038,7 @@ async function exportCard(card, label, format, button) {
       const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
       saveBlob(blob, exportName(label, "png"));
     } else {
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
-      const raw = atob(dataUrl.split(",")[1]);
-      const bytes = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      saveBlob(pdfFromJPEG(bytes, canvas.width, canvas.height,
+      saveBlob(pdfFromJPEG(canvasToJPEG(canvas), canvas.width, canvas.height,
                            +canvas.dataset.cssWidth, +canvas.dataset.cssHeight),
                exportName(label, "pdf"));
     }
@@ -1024,6 +1048,53 @@ async function exportCard(card, label, format, button) {
     card.classList.remove("exporting");
     button.textContent = was;
     buttons.forEach(b => b.disabled = false);
+  }
+}
+
+const REPORT_ROWS = 20;
+
+async function exportReport(button) {
+  // every result card, in order, as one PDF with a page per card. The site
+  // table is cut to a fixed top slice, because the full table runs to tens of
+  // thousands of pixels and belongs in the CSV
+  const bar = button.closest(".reportbar") || button.parentNode;
+  bar.querySelectorAll(".exporterr").forEach(el => el.remove());
+  const wrap = $("tablewrap");
+  const tableCard = wrap ? wrap.closest(".card") : null;
+  const toolbar = tableCard ? tableCard.querySelector(".toolbar") : null;
+  const toolbarWas = toolbar ? toolbar.style.display : null;
+  const was = button.textContent;
+  button.disabled = true;
+  try {
+    if (tableCard) {
+      // on-target first, then the best-ranked off-targets: the same weighted
+      // order as the shortlist, so "top" means one thing in this app
+      const rows = LAST.hits.filter(isOnTarget)
+        .concat(rankHits(LAST.hits, LAST.params)).slice(0, REPORT_ROWS);
+      const total = LAST.hits.length;
+      renderTable(rows, total > rows.length
+        ? `Top ${rows.length} of ${total.toLocaleString()} sites, ranked by weighted `
+          + `difference, on-target first. Download the CSV for every site.`
+        : `All ${total.toLocaleString()} sites, ranked by weighted difference, on-target first.`);
+      if (toolbar) toolbar.style.display = "none";
+    }
+    const cards = [...$("main").querySelectorAll(".card")].filter(c => c.getClientRects().length);
+    if (!cards.length) throw new Error("there is nothing to export yet");
+    const pages = [];
+    for (const card of cards) {
+      button.textContent = `Building page ${pages.length + 1} of ${cards.length}…`;
+      const canvas = await cardToCanvas(card);
+      pages.push({bytes: canvasToJPEG(canvas), pxW: canvas.width, pxH: canvas.height,
+                  cssW: +canvas.dataset.cssWidth, cssH: +canvas.dataset.cssHeight});
+    }
+    saveBlob(pdfFromJPEGs(pages), exportName("report", "pdf"));
+  } catch (err) {
+    alertInline(bar, "Could not export the report: " + err.message);
+  } finally {
+    if (toolbar) toolbar.style.display = toolbarWas;
+    if (tableCard) renderTable();
+    button.textContent = was;
+    button.disabled = false;
   }
 }
 

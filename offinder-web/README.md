@@ -67,6 +67,11 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   summary, the shortlist or the table can be saved as it appears. Both are made
   in the browser with no library and no network, so they work offline. A very
   long table cannot be rasterised; filter it down or use the CSV.
+* **Export full report (PDF)** — one button above the results writes a single
+  multi-page PDF: the run log, the summary, the shortlist, every chart and the
+  site table, a page each. The table is cut to the top 20 sites, the on-target
+  first and then the best-ranked off-targets, by the same weighted difference
+  the shortlist uses. Use Download CSV when you want every site.
 * **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a
   mismatch-count distribution, a plot of where along the protospacer the
   mismatches fall with the seed region highlighted, hits per chromosome, and a
