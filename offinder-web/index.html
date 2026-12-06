@@ -837,6 +837,11 @@ async function cardToCanvas(card, scale = 2) {
   holder.style.color = page.color;
   holder.style.fontFamily = page.fontFamily;
   holder.style.fontSize = page.fontSize;
+  // as a unitless ratio, so smaller text inside the card (the run log) inherits
+  // the same proportion it does on the page; an absolute value would force the
+  // body's line height onto 11.5px monospace and over-measure every line
+  const lhRatio = parseFloat(page.lineHeight) / parseFloat(page.fontSize);
+  if (isFinite(lhRatio) && lhRatio > 0) holder.style.lineHeight = String(lhRatio);
   holder.style.background = page.backgroundColor;
   holder.style.display = "inline-block";
   holder.appendChild(clone);
