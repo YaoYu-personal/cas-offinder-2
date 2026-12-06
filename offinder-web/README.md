@@ -63,6 +63,10 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
 * **Shortlist** — the results open with the most plausible off-targets first, ranked
   by mismatch count, then canonical NGG PAM, then gene context, so you are not
   reading hundreds of rows to find the few that matter.
+* **Export** — every result card carries PNG and PDF buttons, so any chart, the
+  summary, the shortlist or the table can be saved as it appears. Both are made
+  in the browser with no library and no network, so they work offline. A very
+  long table cannot be rasterised; filter it down or use the CSV.
 * **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a
   mismatch-count distribution, a plot of where along the protospacer the
   mismatches fall with the seed region highlighted, hits per chromosome, and a

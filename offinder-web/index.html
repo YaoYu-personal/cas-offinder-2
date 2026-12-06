@@ -90,6 +90,15 @@
   .badge { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 99px;
            background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .card { position: relative; }
+  .exports { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
+  .exports button {
+    width: auto; padding: 3px 9px; font-size: 11px; cursor: pointer;
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--line);
+  }
+  .exports button:hover { color: var(--text); border-color: var(--accent-dim); }
+  .exports button:disabled { opacity: .5; cursor: default; }
+  .exporting { outline: 1px solid var(--accent-dim); }
   .toolbar input, .toolbar select { width: auto; }
   svg text { fill: var(--muted); font-size: 10.5px; }
   .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--accent-dim);
@@ -428,6 +437,7 @@ function poll(job, body, genomeName) {
     LAST = {hits: d.hits, params: body, genome: genomeName};
     FILTER = {text: "", maxmm: null};
     renderResults();
+    addExportButtons($("main"));
   };
   tick();
 }
@@ -589,6 +599,7 @@ function renderResults() {
   mf.innerHTML = `<option value="">All mismatch counts</option>` +
     Array.from({length: maxmm + 1}, (_, i) => `<option value="${i}">≤ ${i} mismatches</option>`).join("");
   mf.onchange = () => { FILTER.maxmm = mf.value === "" ? null : +mf.value; renderTable(); };
+  addExportButtons(el);
   $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
   $("dl").onclick = downloadCSV;
   renderTable();
@@ -762,6 +773,205 @@ function drawChromChart(hits) {
           <text x="${labelW + bw + 7}" y="${y + 11}">${c.toLocaleString()}</text>`;
   });
   $("chart-chrom").innerHTML = svg(w, h, g);
+}
+
+// ---------------------------------------------------------------- export --
+// Everything here is self-contained: no html2canvas, no jsPDF, no CDN. A card
+// is drawn into a canvas through an SVG foreignObject, which is then saved as
+// a PNG, or wrapped in a hand-built PDF around a JPEG.
+
+function collectCSS() {
+  return [...document.querySelectorAll("style")].map(el => el.textContent).join("\n");
+}
+
+const MAX_EXPORT_PX = 8000;   // beyond this a canvas starts failing silently
+
+async function cardToCanvas(card, scale = 2) {
+  const rect = card.getBoundingClientRect();
+  const w = Math.ceil(rect.width);
+  // a scroll box is exported opened out, so measure what that will be
+  let h = Math.ceil(card.scrollHeight);
+  card.querySelectorAll(".tablewrap, .log").forEach(el => {
+    h += Math.max(0, el.scrollHeight - el.clientHeight);
+  });
+
+  if (h > MAX_EXPORT_PX) {
+    throw new Error(`this view is ${h.toLocaleString()} pixels tall, too large for an image. `
+      + `Filter the rows down, or use Download CSV for the full table.`);
+  }
+  scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
+
+  const clone = card.cloneNode(true);
+  clone.classList.remove("exporting");
+  clone.querySelectorAll(".exports").forEach(el => el.remove());
+  clone.querySelectorAll(".exporterr").forEach(el => el.remove());
+  // scroll boxes must be opened out, or the export shows a scrollbar's worth
+  clone.querySelectorAll(".tablewrap, .log").forEach(el => {
+    el.style.maxHeight = "none";
+    el.style.overflow = "visible";
+  });
+  clone.style.margin = "0";
+  clone.style.width = w + "px";
+
+  const holder = document.createElement("div");
+  // the clone has no <body> above it, so the page's body rules do not reach
+  // it: restate the few that carry the colours and the font
+  const page = getComputedStyle(document.body);
+  holder.style.color = page.color;
+  holder.style.font = page.font || `${page.fontSize}/${page.lineHeight} ${page.fontFamily}`;
+  holder.style.background = page.backgroundColor;
+  holder.appendChild(clone);
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("xmlns", svgNS);
+  svg.setAttribute("width", w);
+  svg.setAttribute("height", h);
+  const style = document.createElementNS(svgNS, "style");
+  style.textContent = collectCSS();
+  svg.appendChild(style);
+  const fo = document.createElementNS(svgNS, "foreignObject");
+  fo.setAttribute("x", 0); fo.setAttribute("y", 0);
+  fo.setAttribute("width", w); fo.setAttribute("height", h);
+  const body = document.createElement("div");
+  body.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  body.appendChild(holder);
+  fo.appendChild(body);
+  svg.appendChild(fo);
+
+  const markup = new XMLSerializer().serializeToString(svg);
+  const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error("the browser could not rasterise this card"));
+    img.src = url;
+  });
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = getComputedStyle(document.body).backgroundColor || "#0f1115";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.drawImage(img, 0, 0);
+  return canvas;
+}
+
+function saveBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+function pdfFromJPEG(jpegBytes, pxW, pxH) {
+  // A single-page PDF holding one JPEG, written by hand: PDF reads JPEG
+  // natively through DCTDecode, so no encoder is needed.
+  const ptW = (pxW * 72 / 96).toFixed(2), ptH = (pxH * 72 / 96).toFixed(2);
+  const enc = str => Uint8Array.from([...str].map(c => c.charCodeAt(0) & 0xff));
+  const parts = [];
+  let length = 0;
+  const push = chunk => {
+    const bytes = typeof chunk === "string" ? enc(chunk) : chunk;
+    parts.push(bytes); length += bytes.length; return length;
+  };
+  const offsets = [0];
+
+  push("%PDF-1.4\n");
+  const obj = (n, body) => { offsets[n] = length; push(`${n} 0 obj\n${body}\nendobj\n`); };
+
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] `
+       + `/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`);
+  const content = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
+  obj(4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+
+  offsets[5] = length;
+  push(`5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} `
+     + `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `
+     + `/Length ${jpegBytes.length} >>\nstream\n`);
+  push(jpegBytes);
+  push("\nendstream\nendobj\n");
+
+  const xref = length;
+  let table = "xref\n0 6\n0000000000 65535 f \n";
+  for (let i = 1; i <= 5; i++) table += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  push(table);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+
+  const out = new Uint8Array(length);
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return new Blob([out], {type: "application/pdf"});
+}
+
+function exportName(label, ext) {
+  const guide = (LAST && LAST.params && LAST.params.queries[0])
+    ? LAST.params.queries[0].sequence.slice(0, 20) : "search";
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${guide}-${slug}.${ext}`;
+}
+
+async function exportCard(card, label, format, button) {
+  const buttons = card.querySelectorAll(".exports button");
+  buttons.forEach(b => b.disabled = true);
+  const was = button.textContent;
+  button.textContent = "…";
+  card.classList.add("exporting");
+  try {
+    const canvas = await cardToCanvas(card);
+    if (format === "png") {
+      const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      saveBlob(blob, exportName(label, "png"));
+    } else {
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      const raw = atob(dataUrl.split(",")[1]);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      saveBlob(pdfFromJPEG(bytes, canvas.width, canvas.height), exportName(label, "pdf"));
+    }
+  } catch (err) {
+    alertInline(card, "Could not export this card: " + err.message);
+  } finally {
+    card.classList.remove("exporting");
+    button.textContent = was;
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+function alertInline(card, message) {
+  let note = card.querySelector(".exporterr");
+  if (!note) {
+    note = document.createElement("div");
+    note.className = "hint exporterr";
+    note.style.color = "var(--bad)";
+    card.appendChild(note);
+  }
+  note.textContent = message;
+}
+
+function addExportButtons(root) {
+  root.querySelectorAll(".card").forEach(card => {
+    if (card.querySelector(".exports")) return;
+    const heading = card.querySelector("h3");
+    const label = heading ? heading.textContent.trim() : "results";
+    const box = document.createElement("div");
+    box.className = "exports";
+    for (const format of ["png", "pdf"]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = format.toUpperCase();
+      b.title = `Save this ${label.toLowerCase()} as ${format.toUpperCase()}`;
+      b.onclick = () => exportCard(card, label, format, b);
+      box.appendChild(b);
+    }
+    card.appendChild(box);
+  });
 }
 
 // ----------------------------------------------------------------- wire --
