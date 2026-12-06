@@ -60,9 +60,30 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   the gene they fall in and whether the overlap is exonic, intronic or intergenic
   (with the nearest gene and distance for intergenic sites). The GTF is parsed once
   and cached, so the first search after starting the app is a minute slower.
-* **Shortlist** — the results open with the most plausible off-targets first, ranked
-  by mismatch count, then canonical NGG PAM, then gene context, so you are not
-  reading hundreds of rows to find the few that matter.
+* **CFD and MIT scores** — every ungapped site gets the two published off-target
+  scores, so "three mismatches" turns into "how likely is this to be cut":
+  * **CFD** (Cutting Frequency Determination, Doench et al. 2016), 0-1. One
+    empirical penalty per mismatch - which base pairs with which, at which
+    position - times a penalty for the PAM dinucleotide. Above 0.2 is the usual
+    line for a site worth checking in the lab.
+  * **MIT / Hsu** (Hsu et al. 2013, the crispr.mit.edu score), 0-100. Position
+    weights for each mismatch, then penalties for mismatches that cluster and
+    for the total count.
+
+  Both are also folded into a per-guide **specificity** score, 100 / (100 + the
+  summed off-target scores), which is the number to compare guides on. The
+  implementation is checked against the reference values in CRISPOR.
+
+  Three cases carry no score, and say so rather than showing a number that would
+  mean nothing: a **bulged** site, because neither score defines a term for an
+  inserted or deleted base; a **5' PAM** nuclease such as Cas12a; and a
+  protospacer under 15 nt. A 19 nt or longer guide is scored on the 20 nt next to
+  the PAM, and under 20 nt gives MIT only, since the CFD matrix is 20 nt exactly.
+* **Shortlist** — the results open with the most plausible off-targets first,
+  ranked by CFD score where it applies and otherwise by weighted difference, then
+  canonical NGG PAM, then gene context, so you are not reading hundreds of rows to
+  find the few that matter. Bulged sites carry no score, so they are ranked by
+  weighted difference and listed after the scored ones.
 * **Export** — every result card carries PNG and PDF buttons, so any chart, the
   summary, the shortlist or the table can be saved as it appears. Both are made
   in the browser with no library and no network, so they work offline. A very
@@ -124,4 +145,5 @@ genome path straight at the downloaded file.
 | `server.py` | the local HTTP server and job runner (standard library only) |
 | `engine.py` | input-file generation, output parsing, the two search backends |
 | `index.html` | the whole UI, inline — no CDN, works offline |
+| `scores.py` | CFD and MIT scoring, with the published score tables |
 | `genomes.json` | your saved genome and GTF paths (created on first run) |

@@ -24,8 +24,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import engine  # noqa: E402
+import scores  # noqa: E402
 
 GENOMES_PATH = os.path.join(HERE, "genomes.json")
+
+# Shown in the page header, so you can tell at a glance whether the browser
+# is showing a cached copy of an older build.
+APP_VERSION = "1.2 · CFD + MIT scores"
 
 DEFAULT_GENOMES = [
     {"id": "hg38", "name": "Human (GRCh38/hg38)", "species": "human", "path": "", "gtf": ""},
@@ -150,8 +155,25 @@ def run_job(job_id, params):
             except Exception as exc:
                 log("Annotation failed (%s) -- results are still valid." % exc)
 
+        score_summary = None
+        if hits:
+            guide_length = params.get("guide_length") or (
+                len(guides[0]) if guides else 0)
+            try:
+                score_summary = scores.score_hits(hits, guide_length, pam, side)
+                if score_summary.get("applicable"):
+                    bulges = score_summary.get("unscored_bulges") or 0
+                    log("Scored %d sites (CFD and MIT)%s."
+                        % (len(hits) - bulges,
+                           ", %d bulged sites left unscored" % bulges if bulges else ""))
+                else:
+                    log("Scoring skipped: %s" % score_summary.get("reason"))
+            except Exception as exc:
+                log("Scoring failed (%s) -- results are still valid." % exc)
+
         with JOBS_LOCK:
             JOBS[job_id]["hits"] = hits
+            JOBS[job_id]["scores"] = score_summary
             JOBS[job_id]["state"] = "done"
         log("Done: %d sites." % len(hits))
     except engine.Cancelled:
@@ -185,6 +207,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self.end_headers()
         self.wfile.write(body)
 
@@ -197,6 +220,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", content_type)
+        # the page is read from disk on every request, so an edit to
+        # index.html shows up on a plain reload rather than needing Ctrl+F5
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -215,7 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/config":
             binary = engine.find_binary()
-            info = {"binary": binary, "version": None, "devices": []}
+            info = {"binary": binary, "version": None, "devices": [],
+                    "app_version": APP_VERSION}
             if binary:
                 probe = engine.list_devices(binary)
                 if probe.get("ok"):
@@ -236,6 +263,7 @@ class Handler(BaseHTTPRequestHandler):
                     "log": job["log"][-200:],
                     "error": job.get("error"),
                     "hits": job.get("hits") if job["state"] == "done" else None,
+                    "scores": job.get("scores") if job["state"] == "done" else None,
                     "params": job.get("params"),
                 })
             return

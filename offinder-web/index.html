@@ -123,7 +123,7 @@
 <body>
 <header>
   <h1>Cas-OFFinder</h1>
-  <span class="sub">off-target site search and visualization · local</span>
+  <span class="sub">off-target site search and visualization · local<span id="appver"></span></span>
   <span class="sub" id="binstatus" style="margin-left:auto"></span>
 </header>
 
@@ -345,6 +345,7 @@ async function loadConfig() {
   GENOMES = CONFIG.genomes;
   $("genome").innerHTML = GENOMES.map(g => `<option value="${g.id}">${g.name}</option>`).join("");
   renderGenomeStatus();
+  if (CONFIG.app_version) $("appver").textContent = " · " + CONFIG.app_version;
   // only offer device types the binary actually reports
   const kinds = new Set((CONFIG.devices || []).map(d => d.type));
   [["C", "CPU"], ["G", "GPU"], ["A", "Accelerator"]].forEach(([val, label]) => {
@@ -448,7 +449,10 @@ function poll(job, body, genomeName) {
       return;
     }
     $("runstate").textContent = `Finished — ${d.hits.length} sites`;
-    LAST = {hits: d.hits, params: body, genome: genomeName};
+    LAST = {hits: d.hits, params: body, genome: genomeName, scores: d.scores || null};
+    // with scores, the highest CFD is the row that matters, not the lowest MM
+    SORT = (d.scores && d.scores.applicable) ? {key: "cfd", dir: -1}
+                                             : {key: "mismatches", dir: 1};
     FILTER = {text: "", maxmm: null};
     renderResults();
     addExportButtons($("main"));
@@ -494,6 +498,42 @@ function seedMismatches(h, params) {
 
 const FEATURE_RANK = {exonic: 0, intronic: 1, intergenic: 2};
 
+// ---------------------------------------------------------------- scores --
+// CFD (Doench 2016) and MIT/Hsu (Hsu 2013) come from the server, one per
+// site. They apply to 3'-PAM nucleases with a 20 nt protospacer and to
+// ungapped alignments only, so a bulged site shows "—" rather than a number
+// neither score defines.
+function scored() { return !!(LAST && LAST.scores && LAST.scores.applicable); }
+
+// CFD above 0.2 is the usual "worth verifying in the lab" line.
+const CFD_HIGH = 0.2, CFD_MID = 0.05;
+
+function cfdColor(v) {
+  if (v === null || v === undefined) return "var(--muted)";
+  if (v >= CFD_HIGH) return "var(--bad)";
+  if (v >= CFD_MID) return "var(--warn)";
+  return "var(--muted)";
+}
+
+function cfdCell(h) {
+  if (h.cfd === null || h.cfd === undefined)
+    return `<td class="num" style="color:var(--muted)" title="${h.bulge_type
+      ? "neither score is defined for a bulged alignment" : "not scored"}">—</td>`;
+  return `<td class="num" style="color:${cfdColor(h.cfd)};font-weight:600">${h.cfd.toFixed(3)}</td>`;
+}
+
+function mitCell(h) {
+  if (h.mit === null || h.mit === undefined) return `<td class="num" style="color:var(--muted)">—</td>`;
+  return `<td class="num">${h.mit.toFixed(1)}</td>`;
+}
+
+function specColor(v) {
+  if (v === null || v === undefined) return "var(--muted)";
+  if (v >= 50) return "var(--good)";
+  if (v >= 20) return "var(--warn)";
+  return "var(--bad)";
+}
+
 function isOnTarget(h) { return h.mismatches === 0 && !h.bulge_type; }
 
 function hitScore(h, params) {
@@ -501,7 +541,18 @@ function hitScore(h, params) {
 }
 
 function rankHits(hits, params) {
-  return hits.filter(h => !isOnTarget(h)).slice().sort((a, b) =>
+  const offs = hits.filter(h => !isOnTarget(h)).slice();
+  if (scored()) {
+    // scored sites first, highest CFD down; bulged sites carry no score, so
+    // they keep the weighted-difference order and follow
+    const byDist = (a, b) => hitScore(a, params) - hitScore(b, params) ||
+                             a.mismatches - b.mismatches;
+    const withScore = offs.filter(h => h.cfd !== null && h.cfd !== undefined)
+      .sort((a, b) => b.cfd - a.cfd || (b.mit ?? -1) - (a.mit ?? -1) || byDist(a, b));
+    const without = offs.filter(h => h.cfd === null || h.cfd === undefined).sort(byDist);
+    return withScore.concat(without);
+  }
+  return offs.sort((a, b) =>
     hitScore(a, params) - hitScore(b, params) ||
     a.mismatches - b.mismatches ||
     (pamClass(a, params) === "NGG" ? 0 : 1) - (pamClass(b, params) === "NGG" ? 0 : 1) ||
@@ -521,6 +572,53 @@ function guideRegion(h, params) {
   const P = params.pam.length;
   const L = h ? spacerLength(h, params) : params.guide_length;
   return params.pam_side === "3" ? [0, L] : [P, P + L];
+}
+
+// Per-guide specificity: the two published aggregate scores, which fold
+// every off-target of a guide into one number for comparing guides.
+function scoreCard(hits, params) {
+  if (!LAST.scores) return "";
+  if (!LAST.scores.applicable)
+    return `<div class="card"><h3>CFD and MIT scores</h3>
+      <div class="cap" style="margin:0">${esc(LAST.scores.reason || "Not available for this search.")}</div></div>`;
+
+  const guides = LAST.scores.guides || {};
+  const keys = Object.keys(guides);
+  if (!keys.length) return "";
+  const bulges = LAST.scores.unscored_bulges || 0;
+
+  return `
+    <div class="card">
+      <h3>Guide specificity</h3>
+      <div class="cap">100 / (100 + the summed off-target scores), the aggregate from crispr.mit.edu.
+        Near 100 means every off-target found is implausible; below 20 means the guide has real competition
+        elsewhere in the genome. The on-target site itself is left out of the sum.</div>
+      <div class="tablewrap" style="max-height:none"><table><thead><tr>
+        <th style="cursor:default">Guide</th>
+        <th style="cursor:default">Off-targets</th>
+        <th style="cursor:default">MIT specificity</th>
+        <th style="cursor:default">CFD specificity</th>
+        <th style="cursor:default">Highest CFD</th>
+        <th style="cursor:default">Sites CFD ≥ ${CFD_HIGH}</th>
+      </tr></thead><tbody>
+      ${keys.map(q => {
+        const sc = guides[q];
+        const num = (v, d) => (v === null || v === undefined) ? "—" : v.toFixed(d);
+        return `<tr>
+          <td class="seq">${esc(q)}</td>
+          <td class="num">${(sc.offtargets || 0).toLocaleString()}</td>
+          <td class="num" style="color:${specColor(sc.mit_specificity)};font-weight:600">${num(sc.mit_specificity, 1)}</td>
+          <td class="num" style="color:${specColor(sc.cfd_specificity)};font-weight:600">${num(sc.cfd_specificity, 1)}</td>
+          <td class="num" style="color:${cfdColor(sc.max_cfd)}">${num(sc.max_cfd, 3)}</td>
+          <td class="num">${(sc.cfd_above_02 || 0).toLocaleString()}</td>
+        </tr>`;
+      }).join("")}
+      </tbody></table></div>
+      <div class="hint">CFD (Doench 2016) runs 0–1 per site; MIT (Hsu 2013) runs 0–100. Both were trained on
+        SpCas9 with a 20 nt protospacer, so treat them as a ranking aid for other nucleases, not an absolute.${
+        bulges ? ` ${bulges.toLocaleString()} bulged site${bulges === 1 ? " is" : "s are"} left out:
+        neither score is defined for an alignment with an inserted or deleted base.` : ""}</div>
+    </div>`;
 }
 
 function renderResults() {
@@ -545,13 +643,18 @@ function renderResults() {
   const shortlist = `
     <div class="card">
       <h3>Most plausible off-targets</h3>
-      <div class="cap">Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
-        A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.</div>
+      <div class="cap">${scored()
+        ? `Ranked by CFD score. Above ${CFD_HIGH} is the usual line for a site worth checking in the lab;
+           below ${CFD_MID} a site is rarely cut even though it matches.${hasBulgeTop
+             ? " Bulged sites carry no score, so they are ranked by weighted difference and listed after the scored ones." : ""}`
+        : `Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
+           A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.`}</div>
       ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
           `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
       ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
       <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
         <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
+        ${scored() ? '<th style="cursor:default">CFD</th><th style="cursor:default">MIT</th>' : ""}
         <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
         ${hasBulgeTop ? '<th style="cursor:default">Bulge</th>' : ""}
         ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
@@ -559,6 +662,7 @@ function renderResults() {
         ${top.map(h => `<tr>
           <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
           <td class="num">${h.mismatches}</td>
+          ${scored() ? cfdCell(h) + mitCell(h) : ""}
           <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
               ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
           <td class="num">${seedMismatches(h, params)}</td>
@@ -583,9 +687,11 @@ function renderResults() {
         <div class="stat"><div class="n">${hits.filter(h => !isOnTarget(h) && h.mismatches <= 2).length.toLocaleString()}</div><div class="k">1–2 mismatches</div></div>
         <div class="stat"><div class="n">${hits.filter(h => h.mismatches >= 3).length.toLocaleString()}</div><div class="k">3+ mismatches</div></div>
         <div class="stat"><div class="n">${chroms.size}</div><div class="k">sequences hit</div></div>
+        ${scored() ? `<div class="stat"><div class="n">${hits.filter(h => !isOnTarget(h) && (h.cfd ?? 0) >= CFD_HIGH).length.toLocaleString()}</div><div class="k">CFD ≥ ${CFD_HIGH}</div></div>` : ""}
         ${annotated ? `<div class="stat"><div class="n">${hits.filter(h => h.feature === "exonic" && h.mismatches > 0).length.toLocaleString()}</div><div class="k">exonic off-targets</div></div>` : ""}
       </div>
     </div>
+    ${scoreCard(hits, params)}
     ${shortlist}
     <div class="grid2">
       <div class="card"><h3>Sites by mismatch count</h3>
@@ -636,7 +742,9 @@ function filteredHits() {
     return true;
   }).sort((a, b) => {
     const k = SORT.key;
-    const av = a[k] ?? "", bv = b[k] ?? "";
+    // unscored sites sort below scored ones, never alphabetically
+    const miss = (k === "cfd" || k === "mit") ? -1 : "";
+    const av = a[k] ?? miss, bv = b[k] ?? miss;
     if (av === bv) return a.chrom.localeCompare(b.chrom) || a.position - b.position;
     return (av > bv ? 1 : -1) * SORT.dir;
   });
@@ -651,6 +759,7 @@ function renderTable(rowsOverride, note) {
   const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
                 ["sequence", "Matched site"], ["mismatches", "MM"]];
   const hasBulge = LAST.hits.some(h => h.bulge_type);
+  if (scored()) head.push(["cfd", "CFD"], ["mit", "MIT"]);
   if (hasBulge) head.push(["bulge_size", "Bulge"]);
   if (annotated) head.push(["gene", "Gene"], ["feature", "Region"]);
   const shown = rowsOverride ? rows : rows.slice(0, 2000);
@@ -662,6 +771,7 @@ function renderTable(rowsOverride, note) {
       <td>${h.strand}</td>
       <td class="seq">${(() => { const [a, b] = guideRegion(h, params); return seqHTML(h, a, b); })()}</td>
       <td class="num">${h.mismatches}</td>
+      ${scored() ? cfdCell(h) + mitCell(h) : ""}
       ${hasBulge ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
       ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
       </tr>`).join("")}</tbody></table>
@@ -692,12 +802,15 @@ function downloadCSV() {
   const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
                   "mismatches", "pam", "pam_class", "seed_mismatches",
                   "bulge_type", "bulge_size", "bulge_position", "weighted_score"]
+                 .concat(scored() ? ["cfd_score", "mit_score"] : [])
                  .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
   const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
       pamRegion(h, params), pamClass(h, params), seedMismatches(h, params),
       h.bulge_type || "", h.bulge_size || 0,
       h.bulge_position === null || h.bulge_position === undefined ? "" : h.bulge_position,
       hitScore(h, params)]
+      .concat(scored() ? [h.cfd === null || h.cfd === undefined ? "" : h.cfd,
+                          h.mit === null || h.mit === undefined ? "" : h.mit.toFixed(3)] : [])
       .concat(annotated ? [h.gene || "", h.feature || "", h.nearest_gene || "",
                            h.distance_bp === null || h.distance_bp === undefined ? "" : h.distance_bp] : [])
       .join(","));
