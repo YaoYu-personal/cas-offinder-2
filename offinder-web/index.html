@@ -710,14 +710,20 @@ function alignRow(h, params) {
   return {cols, ins};
 }
 
-function alnCells(cols, ins, params, isRef) {
+// `ref` is the guide row, so a PAM base can be compared with the PAM the
+// on-target site carries: Cas-OFFinder pads the PAM with N and never marks a
+// mismatch there, but a site reading TGG against an AGG on-target differs.
+function alnCells(cols, ins, params, isRef, ref) {
   const {L, gs, seedFrom, seedTo} = alnGeometry(params);
   return cols.map((c, i) => {
     const inPam = i < gs || i >= gs + L;
     const seed = !inPam && i >= seedFrom && i < seedTo;
+    const refBase = (ref && ref[i]) ? ref[i].base : "";
+    const pamDiff = inPam && !isRef && c.base && /^[ACGT]$/.test(refBase) && c.base !== refBase;
     const extra = ins[i] ? `<i class="alnins" title="DNA bulge: ${esc(ins[i])} is an extra base in the genome">${esc(ins[i])}</i>` : "";
     let inner;
     if (c.gap) inner = '<i class="alngap" title="RNA bulge: this guide base has no partner in the genome">–</i>';
+    else if (pamDiff) inner = `<i class="alnchip" title="the on-target PAM has ${esc(refBase)} here" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
     else if (inPam) inner = `<i class="alnpam">${esc(c.base)}</i>`;
     else if (isRef) inner = `<i class="alnref">${esc(c.base)}</i>`;
     else if (c.mm) inner = `<i class="alnchip" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
@@ -775,13 +781,14 @@ function alignCard(top, onTarget, params) {
     const ot = onTarget.find(h => guideOf(h, params) === grp.guide);
     const head = `<div class="alnrow"><div class="alnseq">${alnBanner(params)}</div></div>
       <div class="alnrow"><div class="alnseq">${alnRuler(params)}</div></div>`;
+    const refCells = alnRefCells(grp.guide, params, ot);
     const ref = `<div class="alnrow target">
-      <div class="alnseq">${alnCells(alnRefCells(grp.guide, params, ot), {}, params, true)}</div>
+      <div class="alnseq">${alnCells(refCells, {}, params, true, refCells)}</div>
       <div class="alnmeta">${ot ? `on-target · ${esc(ot.chrom)}:${ot.position.toLocaleString()} ${ot.strand}`
                                 : "guide · no on-target site found"}</div></div>`;
     const rows = grp.rows.map(h => {
       const {cols, ins} = alignRow(h, params);
-      return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false)}</div>
+      return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false, refCells)}</div>
         <div class="alnmeta">${alnMeta(h, params)}</div></div>`;
     }).join("");
     return `<div class="alnblock">${groups.length > 1
@@ -793,7 +800,8 @@ function alignCard(top, onTarget, params) {
       <h3>Alignment</h3>
       <div class="cap">The shortlist drawn against the guide. A dot is a base that matches; a coloured
         letter is the base the genome carries instead. The seed — the ${SEED_LEN} nt next to the PAM, where a
-        mismatch hurts most — is shaded blue, the PAM amber.</div>
+        mismatch hurts most — is shaded blue, the PAM amber. A PAM base is coloured too where it differs
+        from the one the on-target site carries, which Cas-OFFinder's own mismatch count leaves out.</div>
       ${blocks}
       <div class="hint alnkey">
         <span><i class="alnmatch" style="display:inline">·</i> matches the guide</span>
