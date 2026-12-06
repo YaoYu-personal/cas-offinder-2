@@ -660,7 +660,8 @@ function scoreCard(hits, params) {
 // matches and the base the genome carries wherever it differs.
 const ALN_CELL = 17;                         // px per column
 const SEED_LEN = 8;                          // the seed, as seedMismatches counts it
-const BASE_COLOR = {A: "#5fb87a", C: "#5b9dff", G: "#e0a33e", T: "#e2605a", N: "#9aa3b2"};
+// one colour per base: A red, T green, C blue, G yellow
+const BASE_COLOR = {A: "#e2605a", C: "#5b9dff", G: "#e8c44a", T: "#5fb87a", N: "#9aa3b2"};
 
 function guideOf(h, params) {
   if (h.guide) return h.guide;
@@ -724,8 +725,7 @@ function alnCells(cols, ins, params, isRef, ref) {
     let inner;
     if (c.gap) inner = '<i class="alngap" title="RNA bulge: this guide base has no partner in the genome">–</i>';
     else if (pamDiff) inner = `<i class="alnchip" title="the on-target PAM has ${esc(refBase)} here" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
-    else if (inPam) inner = `<i class="alnpam">${esc(c.base)}</i>`;
-    else if (isRef) inner = `<i class="alnref">${esc(c.base)}</i>`;
+    else if (isRef || inPam) inner = `<i class="alnref" style="color:${BASE_COLOR[c.base] || "var(--warn)"}">${esc(c.base)}</i>`;
     else if (c.mm) inner = `<i class="alnchip" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
     else inner = '<i class="alnmatch">·</i>';
     return `<span class="alncell${seed ? " seed" : ""}${inPam ? " pamband" : ""}">${inner}${extra}</span>`;
@@ -798,14 +798,15 @@ function alignCard(top, onTarget, params) {
   return `
     <div class="card">
       <h3>Alignment</h3>
-      <div class="cap">The shortlist drawn against the guide. A dot is a base that matches; a coloured
-        letter is the base the genome carries instead. The seed — the ${SEED_LEN} nt next to the PAM, where a
-        mismatch hurts most — is shaded blue, the PAM amber. A PAM base is coloured too where it differs
-        from the one the on-target site carries, which Cas-OFFinder's own mismatch count leaves out.</div>
+      <div class="cap">The shortlist drawn against the guide. A dot is a base that matches; a boxed
+        base is the one the genome carries instead. The seed — the ${SEED_LEN} nt next to the PAM, where a
+        mismatch hurts most — is shaded blue, the PAM columns amber. Every base is coloured by which base it is:
+        A red, T green, C blue, G yellow. A PAM base is boxed where it differs from the one the on-target site
+        carries, which Cas-OFFinder's own mismatch count leaves out.</div>
       ${blocks}
       <div class="hint alnkey">
         <span><i class="alnmatch" style="display:inline">·</i> matches the guide</span>
-        <span>mismatched base ${["A", "C", "G", "T"].map(b =>
+        <span>boxed: the base the genome carries instead ${["A", "T", "C", "G"].map(b =>
           `<i class="alnchip" style="display:inline-block;width:14px;background:${BASE_COLOR[b]}">${b}</i>`).join("")}</span>
         ${hasRna ? '<span><i class="alngap" style="display:inline">–</i> RNA bulge: a guide base with no partner in the genome</span>' : ""}
         ${hasDna ? '<span><i class="alnins" style="position:static;display:inline-block;transform:none;box-shadow:none">C</i> DNA bulge: an extra genomic base, drawn between the two columns it falls between</span>' : ""}
