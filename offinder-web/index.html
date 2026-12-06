@@ -795,7 +795,10 @@ function seqHTML(h, gs, ge) {
 
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
 
-function downloadCSV() {
+async function downloadCSV() {
+  // open the Save dialog first, while the click still counts as the user's
+  const target = await pickSaveTarget(exportName("off-targets", "csv"));
+  if (!target) return;
   const rows = filteredHits();
   const params = LAST.params;
   const annotated = LAST.hits.some(h => h.feature);
@@ -815,10 +818,7 @@ function downloadCSV() {
                            h.distance_bp === null || h.distance_bp === undefined ? "" : h.distance_bp] : [])
       .join(","));
   const blob = new Blob([header.join(",") + "\n" + body.join("\n")], {type: "text/csv"});
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "off-targets.csv";
-  a.click();
+  await writeTarget(target, blob);
 }
 
 // --------------------------------------------------------------- charts --
@@ -1097,6 +1097,55 @@ function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+// Save dialogs. Chrome and Edge open the system "Save as" window, where the
+// file name and the folder are both chosen, and the next dialog starts in the
+// folder used last. Other browsers cannot pick a folder from a page, so they
+// ask for a name only and save into the browser's download folder.
+const SAVE_TYPES = {
+  pdf: {description: "PDF document", accept: {"application/pdf": [".pdf"]}},
+  png: {description: "PNG image", accept: {"image/png": [".png"]}},
+  csv: {description: "CSV table", accept: {"text/csv": [".csv"]}},
+};
+const CAN_PICK_FOLDER = typeof window.showSaveFilePicker === "function";
+
+function withExt(name, ext) {
+  name = String(name || "").trim().replace(/[\\/:*?"<>|]+/g, "-");
+  if (!name) return "";
+  return name.toLowerCase().endsWith("." + ext) ? name : `${name}.${ext}`;
+}
+
+async function pickSaveTarget(suggested) {
+  // null when the person cancels. Call this straight from a click, before any
+  // slow work: the browser only opens the dialog during a user gesture
+  const ext = suggested.split(".").pop().toLowerCase();
+  if (CAN_PICK_FOLDER) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        id: "offinder-export", startIn: "downloads", suggestedName: suggested,
+        types: SAVE_TYPES[ext] ? [SAVE_TYPES[ext]] : undefined,
+      });
+      return {handle, name: handle.name};
+    } catch (err) {
+      if (err.name === "AbortError") return null;
+      // a blocked picker (insecure origin, policy) falls back to a download
+    }
+  }
+  const typed = window.prompt(
+    "Save as (this browser saves into its download folder):", suggested);
+  if (typed === null) return null;
+  return {name: withExt(typed, ext) || suggested};
+}
+
+async function writeTarget(target, blob) {
+  if (target.handle) {
+    const out = await target.handle.createWritable();
+    await out.write(blob);
+    await out.close();
+  } else {
+    saveBlob(blob, target.name);
+  }
+}
+
 function canvasToJPEG(canvas, quality = 0.92) {
   const raw = atob(canvas.toDataURL("image/jpeg", quality).split(",")[1]);
   const bytes = new Uint8Array(raw.length);
@@ -1168,6 +1217,9 @@ function exportName(label, ext) {
 }
 
 async function exportCard(card, label, format, button) {
+  card.querySelectorAll(".exporterr").forEach(el => el.remove());
+  const target = await pickSaveTarget(exportName(label, format));
+  if (!target) return;
   const buttons = card.querySelectorAll(".exports button");
   card.querySelectorAll(".exporterr").forEach(el => el.remove());
   buttons.forEach(b => b.disabled = true);
@@ -1178,11 +1230,10 @@ async function exportCard(card, label, format, button) {
     const canvas = await cardToCanvas(card);
     if (format === "png") {
       const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
-      saveBlob(blob, exportName(label, "png"));
+      await writeTarget(target, blob);
     } else {
-      saveBlob(pdfFromJPEG(canvasToJPEG(canvas), canvas.width, canvas.height,
-                           +canvas.dataset.cssWidth, +canvas.dataset.cssHeight),
-               exportName(label, "pdf"));
+      await writeTarget(target, pdfFromJPEG(canvasToJPEG(canvas), canvas.width, canvas.height,
+                                            +canvas.dataset.cssWidth, +canvas.dataset.cssHeight));
     }
   } catch (err) {
     alertInline(card, "Could not export this card: " + err.message);
@@ -1218,18 +1269,36 @@ function toggleReportOptions() {
       </select>
     </div>
     <div class="row">
-      <button class="primary" id="reportgo" style="width:auto">Export PDF</button>
+      <span class="hint">File name</span>
+      <input id="reportname" type="text" spellcheck="false" style="width:300px"
+             value="${esc(exportName("report", "pdf"))}">
+    </div>
+    <div class="hint" style="margin-top:4px">${CAN_PICK_FOLDER
+      ? "Export PDF opens a Save window where you can still change the name and pick the folder."
+      : "This browser saves into its download folder. To pick a folder, use Chrome or Edge, "
+        + "or turn on \u201cAsk where to save each file\u201d in the browser\u2019s download settings."}</div>
+    <div class="row">
+      <button class="primary" id="reportgo" style="width:auto">Export PDF…</button>
       <button class="ghost" id="reportcancel">Cancel</button>
       <span class="hint">One page per section. Download CSV has every site.</span>
     </div>
   </div>`;
   button.textContent = "Hide export options";
   box.querySelector("#reportcancel").onclick = toggleReportOptions;
-  box.querySelector("#reportgo").onclick = () => {
+  box.querySelector("#reportgo").onclick = async () => {
     const picked = [...box.querySelectorAll("input[data-card]")]
       .filter(i => i.checked).map(i => cards[+i.dataset.card]);
     const rows = box.querySelector("#reportrows").value;
-    exportReport(box.querySelector("#reportgo"), picked, rows === "all" ? null : +rows);
+    const go = box.querySelector("#reportgo");
+    box.querySelectorAll(".exporterr").forEach(el => el.remove());
+    if (!picked.length) return alertInline(go.closest(".reportopts"),
+      "Could not export the report: nothing is selected");
+    const name = withExt(box.querySelector("#reportname").value, "pdf")
+      || exportName("report", "pdf");
+    const target = await pickSaveTarget(name);
+    if (!target) return;
+    box.querySelector("#reportname").value = target.name;
+    exportReport(go, picked, rows === "all" ? null : +rows, target);
   };
 }
 
@@ -1237,7 +1306,7 @@ function reportCards() {
   return [...$("main").querySelectorAll(".card")].filter(c => c.getClientRects().length);
 }
 
-async function exportReport(button, cards, rowLimit) {
+async function exportReport(button, cards, rowLimit, target) {
   // the chosen cards, in screen order, as one PDF with a page per card. The
   // site table is cut to a top slice unless every row was asked for, because
   // the full table runs to tens of thousands of pixels and belongs in the CSV
@@ -1278,7 +1347,7 @@ async function exportReport(button, cards, rowLimit) {
       pages.push({bytes: canvasToJPEG(canvas), pxW: canvas.width, pxH: canvas.height,
                   cssW: +canvas.dataset.cssWidth, cssH: +canvas.dataset.cssHeight});
     }
-    saveBlob(pdfFromJPEGs(pages), exportName("report", "pdf"));
+    await writeTarget(target, pdfFromJPEGs(pages));
   } catch (err) {
     alertInline(panel, "Could not export the report: " + err.message);
   } finally {

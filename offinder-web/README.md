@@ -96,6 +96,13 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   the on-target sites first and then the best-ranked off-targets, by the same
   weighted difference the shortlist uses. Use Download CSV when you want every
   site in a spreadsheet.
+* **Choosing the file name and folder** — every export (report, card PNG/PDF,
+  CSV) asks where to save. In Chrome and Edge this is the system Save window,
+  so you pick both the name and the folder, and the next export starts in the
+  folder you used last. The report panel also has a File name box, prefilled
+  as `<guide>-report.pdf`. Firefox and Safari cannot pick a folder from a web
+  page: they ask for a name and save into the browser's download folder,
+  unless the browser is set to ask where to save each file.
 * **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a
   mismatch-count distribution, a plot of where along the protospacer the
   mismatches fall with the seed region highlighted, hits per chromosome, and a
