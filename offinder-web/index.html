@@ -872,7 +872,16 @@ async function cardToCanvas(card, scale = 2) {
       }
       clone.style.width = Math.ceil(needed + frame) + "px";
     }
-    const box = clone.getBoundingClientRect();
+    // the SVG rasteriser rounds fractional row heights differently from live
+    // layout, and over a long table the drift adds up to more than the card's
+    // bottom padding, cutting the last row in half. Grow the card itself by a
+    // small allowance that scales with its height, so the slack sits inside the
+    // panel rather than showing as a strip of page background. Dead space is a
+    // safe failure; a dropped row is a lost off-target
+    let box = clone.getBoundingClientRect();
+    const slack = Math.ceil(box.height * 0.015) + 6;
+    clone.style.minHeight = Math.ceil(box.height + slack) + "px";
+    box = clone.getBoundingClientRect();
     w = Math.ceil(box.width);
     h = Math.ceil(box.height);
   } finally {
