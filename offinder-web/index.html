@@ -786,41 +786,82 @@ function collectCSS() {
 
 const MAX_EXPORT_PX = 8000;   // beyond this a canvas starts failing silently
 
-async function cardToCanvas(card, scale = 2) {
-  const rect = card.getBoundingClientRect();
-  const w = Math.ceil(rect.width);
-  // a scroll box is exported opened out, so measure what that will be
-  let h = Math.ceil(card.scrollHeight);
-  card.querySelectorAll(".tablewrap, .log").forEach(el => {
-    h += Math.max(0, el.scrollHeight - el.clientHeight);
+function copyLiveState(source, clone) {
+  // cloneNode copies attributes, not live values, so a <select> in the clone
+  // reports its original option rather than the one in use
+  const from = source.querySelectorAll("select, input, textarea");
+  const to = clone.querySelectorAll("select, input, textarea");
+  from.forEach((el, i) => {
+    const target = to[i];
+    if (!target) return;
+    if (el.tagName === "SELECT") {
+      target.selectedIndex = el.selectedIndex;
+      [...target.options].forEach((opt, j) => {
+        if (j === el.selectedIndex) opt.setAttribute("selected", "selected");
+        else opt.removeAttribute("selected");
+      });
+    } else if (el.type === "checkbox" || el.type === "radio") {
+      target.checked = el.checked;
+      if (el.checked) target.setAttribute("checked", "checked");
+      else target.removeAttribute("checked");
+    } else {
+      target.value = el.value;
+      target.setAttribute("value", el.value);
+    }
   });
+}
 
-  if (h > MAX_EXPORT_PX) {
-    throw new Error(`this view is ${h.toLocaleString()} pixels tall, too large for an image. `
-      + `Filter the rows down, or use Download CSV for the full table.`);
-  }
-  scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
-
+async function cardToCanvas(card, scale = 2) {
   const clone = card.cloneNode(true);
   clone.classList.remove("exporting");
   clone.querySelectorAll(".exports").forEach(el => el.remove());
   clone.querySelectorAll(".exporterr").forEach(el => el.remove());
-  // scroll boxes must be opened out, or the export shows a scrollbar's worth
+  copyLiveState(card, clone);
+  // scroll boxes are exported opened out, in both directions
   clone.querySelectorAll(".tablewrap, .log").forEach(el => {
     el.style.maxHeight = "none";
     el.style.overflow = "visible";
+    el.style.width = "max-content";
   });
   clone.style.margin = "0";
-  clone.style.width = w + "px";
+  clone.style.width = "max-content";
+  clone.style.minWidth = Math.ceil(card.getBoundingClientRect().width) + "px";
 
   const holder = document.createElement("div");
   // the clone has no <body> above it, so the page's body rules do not reach
-  // it: restate the few that carry the colours and the font
+  // it. Set the properties individually: the `font` shorthand would reset
+  // line-height and silently make every table row taller than on screen.
   const page = getComputedStyle(document.body);
   holder.style.color = page.color;
-  holder.style.font = page.font || `${page.fontSize}/${page.lineHeight} ${page.fontFamily}`;
+  holder.style.fontFamily = page.fontFamily;
+  holder.style.fontSize = page.fontSize;
   holder.style.background = page.backgroundColor;
+  holder.style.display = "inline-block";
   holder.appendChild(clone);
+
+  // measure the clone itself rather than the card: anything that lays out
+  // differently in the clone is then accounted for instead of being cropped
+  holder.style.position = "fixed";
+  holder.style.left = "-100000px";
+  holder.style.top = "0";
+  document.body.appendChild(holder);
+  let w, h;
+  try {
+    const box = holder.getBoundingClientRect();
+    w = Math.ceil(Math.max(box.width, holder.scrollWidth));
+    h = Math.ceil(Math.max(box.height, holder.scrollHeight));
+  } finally {
+    document.body.removeChild(holder);
+  }
+  holder.style.position = "";
+  holder.style.left = "";
+  holder.style.top = "";
+
+  if (h > MAX_EXPORT_PX || w > MAX_EXPORT_PX) {
+    throw new Error(`this view is ${w.toLocaleString()} by ${h.toLocaleString()} pixels, `
+      + `too large for an image. Filter the rows down, or use Download CSV for the full table.`);
+  }
+  scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
 
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
@@ -850,13 +891,15 @@ async function cardToCanvas(card, scale = 2) {
   });
 
   const canvas = document.createElement("canvas");
-  canvas.width = w * scale;
-  canvas.height = h * scale;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = getComputedStyle(document.body).backgroundColor || "#0f1115";
+  ctx.fillStyle = page.backgroundColor || "#0f1115";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.drawImage(img, 0, 0);
+  canvas.dataset.cssWidth = w;
+  canvas.dataset.cssHeight = h;
   return canvas;
 }
 
@@ -868,10 +911,13 @@ function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-function pdfFromJPEG(jpegBytes, pxW, pxH) {
+function pdfFromJPEG(jpegBytes, pxW, pxH, cssW, cssH) {
   // A single-page PDF holding one JPEG, written by hand: PDF reads JPEG
   // natively through DCTDecode, so no encoder is needed.
-  const ptW = (pxW * 72 / 96).toFixed(2), ptH = (pxH * 72 / 96).toFixed(2);
+  // the page is sized from CSS pixels, so a 2x canvas does not produce a page
+  // twice the sensible size; the image itself keeps its full resolution
+  const ptW = ((cssW || pxW) * 72 / 96).toFixed(2);
+  const ptH = ((cssH || pxH) * 72 / 96).toFixed(2);
   const enc = str => Uint8Array.from([...str].map(c => c.charCodeAt(0) & 0xff));
   const parts = [];
   let length = 0;
@@ -919,6 +965,7 @@ function exportName(label, ext) {
 
 async function exportCard(card, label, format, button) {
   const buttons = card.querySelectorAll(".exports button");
+  card.querySelectorAll(".exporterr").forEach(el => el.remove());
   buttons.forEach(b => b.disabled = true);
   const was = button.textContent;
   button.textContent = "…";
@@ -933,7 +980,9 @@ async function exportCard(card, label, format, button) {
       const raw = atob(dataUrl.split(",")[1]);
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      saveBlob(pdfFromJPEG(bytes, canvas.width, canvas.height), exportName(label, "pdf"));
+      saveBlob(pdfFromJPEG(bytes, canvas.width, canvas.height,
+                           +canvas.dataset.cssWidth, +canvas.dataset.cssHeight),
+               exportName(label, "pdf"));
     }
   } catch (err) {
     alertInline(card, "Could not export this card: " + err.message);
