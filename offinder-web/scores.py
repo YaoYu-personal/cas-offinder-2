@@ -233,11 +233,16 @@ def cfd_score(guide, site, pam):
 def guide_specificity(hit_scores):
     """Aggregate per-site scores (0-100) into a guide specificity, 0-100.
 
-    The crispr.mit.edu formula: 100 / (100 + sum of the off-target scores).
-    A guide with no plausible off-target scores close to 100.
+    The crispr.mit.edu formula: 100 / (100 + sum of the off-target scores),
+    as a percentage. A guide with no plausible off-target scores close to
+    100, and a guide with one perfect-looking off-target scores 50.
+
+    The trailing * 100 is the part that is easy to drop: without it the
+    fraction looks like a plausible score, but every guide lands between 0
+    and 1 and the colour thresholds below call them all terrible.
     """
     total = sum(s for s in hit_scores if s is not None)
-    return 100.0 / (100.0 + total)
+    return 100.0 * (100.0 / (100.0 + total))
 
 
 # ------------------------------------------------------------- the driver --
