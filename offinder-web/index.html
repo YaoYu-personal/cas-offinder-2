@@ -93,6 +93,18 @@
   .card { position: relative; }
   .reportbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .reportbar .hint { margin: 0; }
+  .reportopts { width: 100%; margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line);
+                border-radius: 10px; background: var(--panel); }
+  .reportopts h4 { margin: 0 0 8px; font-size: 13px; }
+  .reportopts label { display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+                      padding: 3px 0; cursor: pointer; white-space: nowrap; }
+  .reportopts label input { flex: 0 0 auto; width: auto; margin: 0; }
+  .reportopts .cols { display: grid; gap: 2px 24px; margin-bottom: 6px;
+                      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  .reportopts .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .reportopts .row > * { flex: 0 0 auto; }
+  .reportopts .row select { width: 300px; flex: 0 0 auto; }
+  .reportopts .row button { width: auto; flex: 0 0 auto; }
   .exports { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
   .exports button {
     width: auto; padding: 3px 9px; font-size: 11px; cursor: pointer;
@@ -558,10 +570,10 @@ function renderResults() {
 
   el.innerHTML = `
     <div class="reportbar">
-      <button class="primary" id="reportpdf" style="width:auto">Export full report (PDF)</button>
-      <div class="hint">One PDF: the run log, summary, charts and the top ${REPORT_ROWS} sites.
-        Use Download CSV for every site.</div>
+      <button class="primary" id="reportpdf" style="width:auto">Export full report (PDF)…</button>
+      <div class="hint">Choose what goes in, then export. One PDF, a page per section.</div>
     </div>
+    <div id="reportopts"></div>
     <div class="card">
       <h3>${hits.length.toLocaleString()} candidate sites</h3>
       <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · difference budget ${params.queries[0].mismatches}${(params.dna_bulge || params.rna_bulge) ? `, bulge penalty ${params.bulge_penalty == null ? 1 : params.bulge_penalty}/nt` : ""}</div>
@@ -609,7 +621,7 @@ function renderResults() {
   addExportButtons(el);
   $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
   $("dl").onclick = downloadCSV;
-  $("reportpdf").onclick = () => exportReport($("reportpdf"));
+  $("reportpdf").onclick = toggleReportOptions;
   renderTable();
 }
 
@@ -1053,24 +1065,68 @@ async function exportCard(card, label, format, button) {
 
 const REPORT_ROWS = 20;
 
-async function exportReport(button) {
-  // every result card, in order, as one PDF with a page per card. The site
-  // table is cut to a fixed top slice, because the full table runs to tens of
-  // thousands of pixels and belongs in the CSV
-  const bar = button.closest(".reportbar") || button.parentNode;
-  bar.querySelectorAll(".exporterr").forEach(el => el.remove());
+function toggleReportOptions() {
+  const box = $("reportopts");
+  const button = $("reportpdf");
+  if (box.firstChild) {
+    box.innerHTML = "";
+    button.textContent = "Export full report (PDF)…";
+    return;
+  }
+  const cards = reportCards();
+  const total = LAST ? LAST.hits.length : 0;
+  box.innerHTML = `<div class="reportopts">
+    <h4>What goes in the report</h4>
+    <div class="cols">${cards.map((c, i) =>
+      `<label><input type="checkbox" data-card="${i}" checked>
+        ${esc((c.querySelector("h3") || {}).textContent || "section")}</label>`).join("")}</div>
+    <div class="row">
+      <span class="hint">Sites in the table</span>
+      <select id="reportrows">
+        ${[20, 50, 100].map(n => `<option value="${n}"${n === REPORT_ROWS ? " selected" : ""}>Top ${n}, best ranked first</option>`).join("")}
+        <option value="all">All ${total.toLocaleString()} sites — may be too large for a page</option>
+      </select>
+    </div>
+    <div class="row">
+      <button class="primary" id="reportgo" style="width:auto">Export PDF</button>
+      <button class="ghost" id="reportcancel">Cancel</button>
+      <span class="hint">One page per section. Download CSV has every site.</span>
+    </div>
+  </div>`;
+  button.textContent = "Hide export options";
+  box.querySelector("#reportcancel").onclick = toggleReportOptions;
+  box.querySelector("#reportgo").onclick = () => {
+    const picked = [...box.querySelectorAll("input[data-card]")]
+      .filter(i => i.checked).map(i => cards[+i.dataset.card]);
+    const rows = box.querySelector("#reportrows").value;
+    exportReport(box.querySelector("#reportgo"), picked, rows === "all" ? null : +rows);
+  };
+}
+
+function reportCards() {
+  return [...$("main").querySelectorAll(".card")].filter(c => c.getClientRects().length);
+}
+
+async function exportReport(button, cards, rowLimit) {
+  // the chosen cards, in screen order, as one PDF with a page per card. The
+  // site table is cut to a top slice unless every row was asked for, because
+  // the full table runs to tens of thousands of pixels and belongs in the CSV
+  const panel = button.closest(".reportopts") || button.parentNode;
+  panel.querySelectorAll(".exporterr").forEach(el => el.remove());
   const wrap = $("tablewrap");
   const tableCard = wrap ? wrap.closest(".card") : null;
-  const toolbar = tableCard ? tableCard.querySelector(".toolbar") : null;
+  const cutting = tableCard && cards.includes(tableCard) && rowLimit;
+  const toolbar = cutting ? tableCard.querySelector(".toolbar") : null;
   const toolbarWas = toolbar ? toolbar.style.display : null;
   const was = button.textContent;
   button.disabled = true;
   try {
-    if (tableCard) {
+    if (!cards.length) throw new Error("nothing is selected");
+    if (cutting) {
       // on-target first, then the best-ranked off-targets: the same weighted
       // order as the shortlist, so "top" means one thing in this app
       const rows = LAST.hits.filter(isOnTarget)
-        .concat(rankHits(LAST.hits, LAST.params)).slice(0, REPORT_ROWS);
+        .concat(rankHits(LAST.hits, LAST.params)).slice(0, rowLimit);
       const total = LAST.hits.length;
       renderTable(rows, total > rows.length
         ? `Top ${rows.length} of ${total.toLocaleString()} sites, ranked by weighted `
@@ -1078,8 +1134,6 @@ async function exportReport(button) {
         : `All ${total.toLocaleString()} sites, ranked by weighted difference, on-target first.`);
       if (toolbar) toolbar.style.display = "none";
     }
-    const cards = [...$("main").querySelectorAll(".card")].filter(c => c.getClientRects().length);
-    if (!cards.length) throw new Error("there is nothing to export yet");
     const pages = [];
     for (const card of cards) {
       button.textContent = `Building page ${pages.length + 1} of ${cards.length}…`;
@@ -1089,10 +1143,10 @@ async function exportReport(button) {
     }
     saveBlob(pdfFromJPEGs(pages), exportName("report", "pdf"));
   } catch (err) {
-    alertInline(bar, "Could not export the report: " + err.message);
+    alertInline(panel, "Could not export the report: " + err.message);
   } finally {
     if (toolbar) toolbar.style.display = toolbarWas;
-    if (tableCard) renderTable();
+    if (cutting) renderTable();
     button.textContent = was;
     button.disabled = false;
   }
