@@ -860,7 +860,17 @@ async function cardToCanvas(card, scale = 2) {
       needed = Math.max(needed, Math.ceil(el.getBoundingClientRect().width));
     });
     if (needed > cardWidth) {
-      clone.style.width = needed + "px";
+      // the card is border-box, so its padding and border eat into the width we
+      // set. Add them back, or the table runs past the card's right edge and the
+      // last column is cropped by the viewport
+      const cs = getComputedStyle(clone);
+      let frame = 0;
+      if (cs.boxSizing === "border-box") {
+        frame = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+              + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+        if (!isFinite(frame)) frame = 0;
+      }
+      clone.style.width = Math.ceil(needed + frame) + "px";
     }
     const box = clone.getBoundingClientRect();
     w = Math.ceil(box.width);
