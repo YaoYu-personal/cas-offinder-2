@@ -824,8 +824,10 @@ async function cardToCanvas(card, scale = 2) {
     el.style.width = "max-content";
   });
   clone.style.margin = "0";
-  clone.style.width = "max-content";
-  clone.style.minWidth = Math.ceil(card.getBoundingClientRect().width) + "px";
+  // keep the on-screen width, so prose wraps the way it does in the app, and
+  // widen only if a scroll box genuinely needs more room
+  const cardWidth = Math.ceil(card.getBoundingClientRect().width);
+  clone.style.width = cardWidth + "px";
 
   const holder = document.createElement("div");
   // the clone has no <body> above it, so the page's body rules do not reach
@@ -847,9 +849,17 @@ async function cardToCanvas(card, scale = 2) {
   document.body.appendChild(holder);
   let w, h;
   try {
-    const box = holder.getBoundingClientRect();
-    w = Math.ceil(Math.max(box.width, holder.scrollWidth));
-    h = Math.ceil(Math.max(box.height, holder.scrollHeight));
+    // widen to the widest opened-out scroll box, if any needs it
+    let needed = cardWidth;
+    clone.querySelectorAll(".tablewrap, .log").forEach(el => {
+      needed = Math.max(needed, Math.ceil(el.getBoundingClientRect().width));
+    });
+    if (needed > cardWidth) {
+      clone.style.width = needed + "px";
+    }
+    const box = clone.getBoundingClientRect();
+    w = Math.ceil(box.width);
+    h = Math.ceil(box.height);
   } finally {
     document.body.removeChild(holder);
   }
