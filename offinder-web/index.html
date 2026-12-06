@@ -833,7 +833,22 @@ function copyLiveState(source, clone) {
   });
 }
 
-async function cardToCanvas(card, scale = 2) {
+function measureCard(card) {
+  // lay the card out as it will be exported, without rasterising it, so an
+  // oversized table can be reported before any page is rendered
+  const {w, h, holder} = layOutCard(card);
+  holder.remove();
+  return {w, h};
+}
+
+function checkExportSize(w, h) {
+  if (h > MAX_EXPORT_PX || w > MAX_EXPORT_PX) {
+    throw new Error(`this view is ${w.toLocaleString()} by ${h.toLocaleString()} pixels, `
+      + `too large for an image. Filter the rows down, or use Download CSV for the full table.`);
+  }
+}
+
+function layOutCard(card) {
   const clone = card.cloneNode(true);
   clone.classList.remove("exporting");
   clone.querySelectorAll(".exports").forEach(el => el.remove());
@@ -912,11 +927,13 @@ async function cardToCanvas(card, scale = 2) {
   holder.style.position = "";
   holder.style.left = "";
   holder.style.top = "";
+  return {w, h, holder};
+}
 
-  if (h > MAX_EXPORT_PX || w > MAX_EXPORT_PX) {
-    throw new Error(`this view is ${w.toLocaleString()} by ${h.toLocaleString()} pixels, `
-      + `too large for an image. Filter the rows down, or use Download CSV for the full table.`);
-  }
+async function cardToCanvas(card, scale = 2) {
+  const {w, h, holder} = layOutCard(card);
+  const page = getComputedStyle(document.body);
+  checkExportSize(w, h);
   scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
 
   const svgNS = "http://www.w3.org/2000/svg";
@@ -1133,6 +1150,13 @@ async function exportReport(button, cards, rowLimit) {
           + `difference, on-target first. Download the CSV for every site.`
         : `All ${total.toLocaleString()} sites, ranked by weighted difference, on-target first.`);
       if (toolbar) toolbar.style.display = "none";
+    }
+    // lay every page out first, so an oversized table is reported at once
+    // instead of after minutes of rendering that gets thrown away
+    button.textContent = "Measuring…";
+    for (const card of cards) {
+      const size = measureCard(card);
+      checkExportSize(size.w, size.h);
     }
     const pages = [];
     for (const card of cards) {
