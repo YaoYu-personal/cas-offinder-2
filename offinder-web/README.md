@@ -84,6 +84,15 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   canonical NGG PAM, then gene context, so you are not reading hundreds of rows to
   find the few that matter. Bulged sites carry no score, so they are ranked by
   weighted difference and listed after the scored ones.
+* **Alignment** — the shortlisted sites again, drawn the way an off-target
+  table is usually read: the guide across the top with its position numbers and
+  the PAM labelled, then one row per site with a dot wherever the base matches
+  and the base the genome carries, coloured, wherever it differs. The seed is
+  shaded blue and the PAM amber. A bulge never shifts a row out of its columns:
+  an RNA bulge (a guide base the genome lacks) leaves an empty column, and a DNA
+  bulge's extra genomic base is drawn small on the boundary between the two
+  columns it falls between, so it takes no column of its own. Only the shortlist
+  is drawn; the full table stays as text.
 * **Export** — every result card carries PNG and PDF buttons, so any chart, the
   summary, the shortlist or the table can be saved as it appears. Both are made
   in the browser with no library and no network, so they work offline. A very

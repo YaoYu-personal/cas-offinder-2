@@ -17,6 +17,7 @@
     --warn: #e0a33e;
     --bad: #e2605a;
     --good: #4cb782;
+    --bulge: #b08bf0;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -80,6 +81,38 @@
   td.seq { font-family: var(--mono); letter-spacing: .6px; }
   td.seq .mm { color: var(--bad); font-weight: 600; }
   td.seq .pamr { color: var(--warn); }
+  /* alignment view: one column per guide base, so every row lines up */
+  .alnblock { margin-bottom: 16px; overflow-x: auto; padding-bottom: 2px; }
+  .alnblock + .alnblock { border-top: 1px solid var(--line); padding-top: 12px; }
+  .alnguide { font-size: 11.5px; color: var(--muted); margin: 0 0 6px; }
+  .alnguide b { font-family: var(--mono); color: var(--text); font-weight: 600; letter-spacing: .5px; }
+  .alnrow { display: flex; align-items: center; gap: 14px; }
+  .alnrow.target { background: rgba(91,157,255,.08); border-radius: 4px; }
+  .alnseq { display: flex; flex: none; font-family: var(--mono); }
+  .alncell { position: relative; width: 17px; height: 20px; line-height: 20px; text-align: center;
+             font-size: 12.5px; flex: none; }
+  .alncell.seed { background: rgba(91,157,255,.13); }
+  .alncell.pamband { background: rgba(224,163,62,.14); }
+  .alncell i { font-style: normal; display: block; }
+  .alnmatch { color: #58616f; }
+  .alnref { color: var(--text); font-weight: 600; }
+  .alnpam { color: var(--warn); font-weight: 600; }
+  .alngap { color: var(--bulge); font-weight: 700; }
+  .alnchip { color: #0f1115; font-weight: 700; border-radius: 3px; height: 16px;
+             line-height: 16px; margin: 2px 1px; }
+  /* a DNA bulge's extra genomic base sits on the boundary between two columns
+     and takes no width of its own, so the rows below still line up */
+  .alnins { position: absolute; left: 0; top: 4px; transform: translateX(-50%); z-index: 1;
+            width: 11px; font-size: 9px; height: 12px; line-height: 12px; letter-spacing: 0;
+            color: #0f1115; background: var(--bulge); border-radius: 2px; font-weight: 700;
+            box-shadow: 0 0 0 1.5px var(--panel); }
+  .alnband { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+             text-align: center; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line);
+             line-height: 15px; }
+  .alnband.pam { color: var(--warn); }
+  .alntick { font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 14px; }
+  .alnmeta { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .alnkey { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   .tablewrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .log { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--panel-2);
@@ -621,6 +654,157 @@ function scoreCard(hits, params) {
     </div>`;
 }
 
+// ------------------------------------------------------------- alignment --
+// The shortlist again, drawn the way an off-target table is usually read: the
+// guide across the top, then one row per site with a dot wherever the base
+// matches and the base the genome carries wherever it differs.
+const ALN_CELL = 17;                         // px per column
+const SEED_LEN = 8;                          // the seed, as seedMismatches counts it
+const BASE_COLOR = {A: "#5fb87a", C: "#5b9dff", G: "#e0a33e", T: "#e2605a", N: "#9aa3b2"};
+
+function guideOf(h, params) {
+  if (h.guide) return h.guide;
+  const list = params.guides || [];
+  if (list.length === 1) return list[0];
+  // fall back to the query with its PAM padding stripped
+  const P = params.pam.length;
+  return params.pam_side === "3" ? h.query.slice(0, h.query.length - P) : h.query.slice(P);
+}
+
+// Columns of the view, in display order: the PAM sits where the nuclease puts it.
+function alnGeometry(params) {
+  const P = params.pam.length, L = params.guide_length;
+  const gs = params.pam_side === "3" ? 0 : P;      // first spacer column
+  const seedFrom = params.pam_side === "3" ? gs + Math.max(0, L - SEED_LEN) : gs;
+  const seedTo = params.pam_side === "3" ? gs + L : gs + Math.min(SEED_LEN, L);
+  return {P, L, gs, seedFrom, seedTo, N: L + P};
+}
+
+// Map one hit's matched sequence onto those columns. A bulge must not shift
+// the row: an RNA bulge (a guide base the genome lacks) leaves a gap column,
+// and a DNA bulge's extra genomic base is tucked on the boundary between two
+// columns, so it takes no column of its own.
+function alignRow(h, params) {
+  const {P, L, gs} = alnGeometry(params);
+  const cols = Array.from({length: L + P}, () => ({base: "", mm: false, gap: true}));
+  const ins = {};
+  const k = h.bulge_size || 0, bp = h.bulge_position;
+  const seq = h.sequence;
+  const spacerLen = seq.length - P;                 // L + k for DNA, L - k for RNA
+  for (let j = 0; j < seq.length; j++) {
+    const c = seq[j], mm = /[a-z]/.test(c), jg = j - gs;
+    let col;
+    if (jg < 0) col = j;                            // 5′ PAM
+    else if (jg >= spacerLen) col = gs + L + (jg - spacerLen);   // 3′ PAM
+    else if (h.bulge_type === "DNA" && k && jg >= bp && jg < bp + k) {
+      ins[gs + bp] = (ins[gs + bp] || "") + c.toUpperCase();
+      continue;
+    } else {
+      let g = jg;
+      if (h.bulge_type === "DNA" && k && jg >= bp + k) g = jg - k;
+      if (h.bulge_type === "RNA" && k && jg >= bp) g = jg + k;
+      col = gs + g;
+    }
+    if (col >= 0 && col < cols.length) cols[col] = {base: c.toUpperCase(), mm, gap: false};
+  }
+  return {cols, ins};
+}
+
+function alnCells(cols, ins, params, isRef) {
+  const {L, gs, seedFrom, seedTo} = alnGeometry(params);
+  return cols.map((c, i) => {
+    const inPam = i < gs || i >= gs + L;
+    const seed = !inPam && i >= seedFrom && i < seedTo;
+    const extra = ins[i] ? `<i class="alnins" title="DNA bulge: ${esc(ins[i])} is an extra base in the genome">${esc(ins[i])}</i>` : "";
+    let inner;
+    if (c.gap) inner = '<i class="alngap" title="RNA bulge: this guide base has no partner in the genome">–</i>';
+    else if (inPam) inner = `<i class="alnpam">${esc(c.base)}</i>`;
+    else if (isRef) inner = `<i class="alnref">${esc(c.base)}</i>`;
+    else if (c.mm) inner = `<i class="alnchip" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
+    else inner = '<i class="alnmatch">·</i>';
+    return `<span class="alncell${seed ? " seed" : ""}${inPam ? " pamband" : ""}">${inner}${extra}</span>`;
+  }).join("");
+}
+
+function alnBanner(params) {
+  const {L, P} = alnGeometry(params);
+  const site = `<div class="alnband" style="width:${L * ALN_CELL}px">${L} bp target site</div>`;
+  const pam = `<div class="alnband pam" style="width:${P * ALN_CELL}px">PAM</div>`;
+  return params.pam_side === "3" ? site + pam : pam + site;
+}
+
+function alnRuler(params) {
+  const {N} = alnGeometry(params);
+  return Array.from({length: N}, (_, i) => {
+    const n = i + 1, show = n === 1 || n % 5 === 0 || n === N;
+    return `<span class="alncell"><i class="alntick">${show ? n : ""}</i></span>`;
+  }).join("");
+}
+
+// The guide itself, plus the PAM the on-target site actually carries.
+function alnRefCells(guide, params, onTargetHit) {
+  const pam = onTargetHit ? pamRegion(onTargetHit, params).toUpperCase() : params.pam.toUpperCase();
+  const spacer = [...guide.toUpperCase()], p = [...pam];
+  const order = params.pam_side === "3" ? spacer.concat(p) : p.concat(spacer);
+  return order.map(b => ({base: b, mm: false, gap: false}));
+}
+
+function alnMeta(h, params) {
+  const bits = [`${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}`,
+                `${h.mismatches} mm`];
+  if (h.bulge_type) bits.push(`${h.bulge_type} bulge ${h.bulge_size} nt`);
+  if (scored() && h.cfd !== null && h.cfd !== undefined) bits.push(`CFD ${h.cfd.toFixed(3)}`);
+  return bits.join(" · ");
+}
+
+function alignCard(top, onTarget, params) {
+  if (!top.length) return "";
+  const {L} = alnGeometry(params);
+  // one block per guide, each keeping the shortlist's order
+  const groups = [];
+  top.forEach(h => {
+    const g = guideOf(h, params);
+    let grp = groups.find(x => x.guide === g);
+    if (!grp) groups.push(grp = {guide: g, rows: []});
+    grp.rows.push(h);
+  });
+  const hasDna = top.some(h => h.bulge_type === "DNA");
+  const hasRna = top.some(h => h.bulge_type === "RNA");
+
+  const blocks = groups.map(grp => {
+    const ot = onTarget.find(h => guideOf(h, params) === grp.guide);
+    const head = `<div class="alnrow"><div class="alnseq">${alnBanner(params)}</div></div>
+      <div class="alnrow"><div class="alnseq">${alnRuler(params)}</div></div>`;
+    const ref = `<div class="alnrow target">
+      <div class="alnseq">${alnCells(alnRefCells(grp.guide, params, ot), {}, params, true)}</div>
+      <div class="alnmeta">${ot ? `on-target · ${esc(ot.chrom)}:${ot.position.toLocaleString()} ${ot.strand}`
+                                : "guide · no on-target site found"}</div></div>`;
+    const rows = grp.rows.map(h => {
+      const {cols, ins} = alignRow(h, params);
+      return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false)}</div>
+        <div class="alnmeta">${alnMeta(h, params)}</div></div>`;
+    }).join("");
+    return `<div class="alnblock">${groups.length > 1
+      ? `<div class="alnguide">Guide <b>${esc(grp.guide)}</b></div>` : ""}${head}${ref}${rows}</div>`;
+  }).join("");
+
+  return `
+    <div class="card">
+      <h3>Alignment</h3>
+      <div class="cap">The shortlist drawn against the guide. A dot is a base that matches; a coloured
+        letter is the base the genome carries instead. The seed — the ${SEED_LEN} nt next to the PAM, where a
+        mismatch hurts most — is shaded blue, the PAM amber.</div>
+      ${blocks}
+      <div class="hint alnkey">
+        <span><i class="alnmatch" style="display:inline">·</i> matches the guide</span>
+        <span>mismatched base ${["A", "C", "G", "T"].map(b =>
+          `<i class="alnchip" style="display:inline-block;width:14px;background:${BASE_COLOR[b]}">${b}</i>`).join("")}</span>
+        ${hasRna ? '<span><i class="alngap" style="display:inline">–</i> RNA bulge: a guide base with no partner in the genome</span>' : ""}
+        ${hasDna ? '<span><i class="alnins" style="position:static;display:inline-block;transform:none;box-shadow:none">C</i> DNA bulge: an extra genomic base, drawn between the two columns it falls between</span>' : ""}
+      </div>
+    </div>`;
+}
+
 function renderResults() {
   if (!LAST) return;
   const {hits, params} = LAST;
@@ -693,6 +877,7 @@ function renderResults() {
     </div>
     ${scoreCard(hits, params)}
     ${shortlist}
+    ${alignCard(top, onTarget, params)}
     <div class="grid2">
       <div class="card"><h3>Sites by mismatch count</h3>
         <div class="cap">Fewer mismatches means a more plausible off-target.</div>
