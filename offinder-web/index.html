@@ -147,6 +147,23 @@
   .exports button:disabled { opacity: .5; cursor: default; }
   .exporting { outline: 1px solid var(--accent-dim); }
   .toolbar input, .toolbar select { width: auto; }
+  /* one sheet per guide in the site table, drawn as spreadsheet tabs */
+  .sheettabs { display: flex; gap: 2px; flex-wrap: wrap; align-items: flex-end;
+               margin: 0 0 -1px; padding: 0 2px; }
+  .sheettab { width: auto; font-size: 12px; padding: 5px 12px 6px; cursor: pointer;
+              background: var(--panel-2); color: var(--muted);
+              border: 1px solid var(--line); border-bottom-color: var(--line);
+              border-radius: 7px 7px 0 0; white-space: nowrap; }
+  .sheettab:hover { color: var(--text); }
+  .sheettab.active { background: var(--panel); color: var(--text); font-weight: 600;
+                     border-bottom-color: var(--panel); }
+  .sheettab .n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums;
+                 margin-left: 5px; font-size: 11px; }
+  .sheetbody { border-top: 1px solid var(--line); padding-top: 12px; }
+  .chartkey { display: flex; gap: 14px; flex-wrap: wrap; align-items: center;
+              margin: 0 0 8px; font-size: 11.5px; color: var(--muted); }
+  .chartkey span { display: flex; gap: 5px; align-items: center; }
+  .chartkey i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
   svg text { fill: var(--muted); font-size: 10.5px; }
   .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--accent-dim);
           border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; }
@@ -196,9 +213,11 @@
 
     <h2>Guides</h2>
     <div class="field">
-      <label for="guides">One protospacer per line, without PAM</label>
-      <textarea id="guides" spellcheck="false" placeholder="GGCCGACCTGTCGCTGACGC&#10;CGCCAGCGTCAGCGACAGGT"></textarea>
+      <label for="guides">One guide per line, without PAM — a sequence on its own, or an
+        ID and a sequence pasted straight from a spreadsheet</label>
+      <textarea id="guides" spellcheck="false" placeholder="HEK293-site2&#9;GAACACAAAGCATAGACTGC&#10;EMX1&#9;GAGTCCGAGCAGAAGAAGAA"></textarea>
       <div class="hint" id="guidehint"></div>
+      <div class="hint" id="guideerr" style="color:var(--bad)"></div>
     </div>
     <div class="row field">
       <div>
@@ -272,6 +291,7 @@ let LAST = null;
 let JOB = null;
 let SORT = {key: "mismatches", dir: 1};
 let FILTER = {text: "", maxmm: null};
+let TAB = 0;                                 // which guide's sheet the table shows
 
 // ---------------------------------------------------------------- setup --
 function initPresets() {
@@ -285,21 +305,114 @@ function initPresets() {
   $("pam").value = "NGG";
 }
 
+// A pasted spreadsheet block arrives as one line per row, with the cells
+// separated by tabs. Accept that, plain sequences, comma or semicolon
+// separated rows, and a header row, and say which line is wrong when one is.
+const DNA_ONLY = /^[ACGTU]+$/;
+const HEADER_WORDS = /\b(id|name|guide|target|sequence|seq|spacer|protospacer|gene|label)\b/i;
+
+function splitCells(line) {
+  // a block pasted from a spreadsheet is tab-separated, and a cell holding a
+  // comma comes through quoted: split on tabs alone when there are tabs, and
+  // never inside quotes otherwise
+  const cells = (line.includes("\t") ? line.split("\t") : splitUnquoted(line))
+    .map(cleanCell).filter(c => c.length);
+  if (cells.length > 1) return cells;
+  // a single space is only a separator when it leaves something sequence-like
+  const bits = line.split(/\s+/).map(cleanCell).filter(c => c.length);
+  return bits.length > 1 && bits.some(isSequence) ? bits : cells;
+}
+
+function splitUnquoted(line) {
+  const out = [];
+  let cell = "", quote = "";
+  for (const c of line) {
+    if (quote) { if (c === quote) quote = ""; else cell += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "," || c === ";" || c === "\t") { out.push(cell); cell = ""; }
+    else cell += c;
+  }
+  out.push(cell);
+  return out.length > 1 ? out : line.split(/\s{2,}/);
+}
+
+function cleanCell(cell) {
+  return cell.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
+function isSequence(cell) {
+  const s = cell.replace(/\s+/g, "").toUpperCase();
+  return s.length >= 12 && DNA_ONLY.test(s);
+}
+
+function parseGuides(text) {
+  const rows = [], errors = [];
+  const seen = new Map();
+  (text || "").split(/\r?\n/).forEach((raw, i) => {
+    const line = i + 1;
+    if (!raw.trim()) return;
+    const cells = splitCells(raw);
+    if (!cells.length) return;
+    const seqAt = cells.findIndex(isSequence);
+    if (seqAt < 0) {
+      // a header row, or a row whose sequence cell is not a sequence
+      if (!rows.length && cells.some(c => HEADER_WORDS.test(c))) return;
+      const candidate = cells.slice().sort((a, b) => b.length - a.length)[0] || "";
+      errors.push(`Line ${line}: no DNA sequence — `
+        + (candidate.length >= 12
+           ? `“${candidate.slice(0, 24)}” has letters other than A, C, G and T`
+           : `the longest cell is only ${candidate.length} character${candidate.length === 1 ? "" : "s"}`));
+      return;
+    }
+    const seq = cells[seqAt].replace(/\s+/g, "").toUpperCase().replace(/U/g, "T");
+    let id = cells.filter((_, j) => j !== seqAt).join(" ").trim();
+    const auto = !id;
+    if (auto) id = `Guide ${rows.length + 1}`;
+    if (seen.has(id)) {
+      // two rows carrying one ID would be indistinguishable in the results
+      const n = seen.get(id) + 1;
+      seen.set(id, n);
+      errors.push(`Line ${line}: ID “${id}” is used twice — the second is shown as “${id} (${n})”`);
+      id = `${id} (${n})`;
+    } else {
+      seen.set(id, 1);
+    }
+    rows.push({id, seq, line, auto});
+  });
+  // the same sequence twice would search twice and score once
+  const bySeq = new Map();
+  rows.forEach(r => bySeq.set(r.seq, (bySeq.get(r.seq) || 0) + 1));
+  const dupes = [...bySeq.entries()].filter(([, n]) => n > 1).map(([q]) => q);
+  dupes.forEach(q => errors.push(`The sequence ${q} appears more than once — only the first is searched`));
+  const unique = [], used = new Set();
+  rows.forEach(r => { if (!used.has(r.seq)) { used.add(r.seq); unique.push(r); } });
+  return {rows: unique, errors};
+}
+
 function guideList() {
-  return $("guides").value.split(/\r?\n/).map(s => s.trim().toUpperCase())
-    .filter(s => s.length > 0);
+  return parseGuides($("guides").value).rows;
 }
 
 function updatePattern() {
-  const guides = guideList();
+  const parsed = parseGuides($("guides").value);
+  const entries = parsed.rows;
+  const guides = entries.map(r => r.seq);
+  // only IDs the person actually typed are carried through; a row with no ID
+  // keeps showing its sequence, as it always has
+  const ids = {};
+  entries.forEach(r => { if (!r.auto) ids[r.seq] = r.id; });
+  const named = Object.keys(ids).length > 0;
+  $("guideerr").innerHTML = parsed.errors.map(esc).join("<br>");
   const pam = ($("pam").value || "").toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
   const side = $("pamside").value;
   const lens = [...new Set(guides.map(g => g.length))];
   const len = lens.length === 1 ? lens[0] : (lens.length === 0 ? 20 : null);
 
   if (len === null) {
+    const odd = entries.filter(r => r.seq.length !== mode(lens, guides))
+      .map(r => `${r.id} (${r.seq.length} nt)`).slice(0, 4).join(", ");
     $("patternbox").innerHTML = `<span style="color:var(--bad)">Guides have different lengths (${lens.join(", ")}). Cas-OFFinder needs them all the same length.</span>`;
-    $("guidehint").textContent = `${guides.length} guides, mixed lengths`;
+    $("guidehint").textContent = `${guides.length} guides, mixed lengths — ${odd}`;
     return null;
   }
   const ns = "N".repeat(len);
@@ -309,9 +422,20 @@ function updatePattern() {
     : `<span class="pam">${pam}</span>${ns}`;
   $("patternbox").innerHTML = html + ` <span class="badge">${pattern.length} nt</span>`;
   $("guidehint").textContent = guides.length
-    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt each`
+    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt${guides.length > 1 ? " each" : ""}`
+      + (named ? ", named" : "")
     : "";
-  return {pattern, len, pam, side, guides};
+  return {pattern, len, pam, side, guides, ids, entries};
+}
+
+function mode(lens, guides) {
+  // the length most of the guides share, so the odd ones out can be named
+  let best = lens[0], bestN = 0;
+  lens.forEach(l => {
+    const n = guides.filter(g => g.length === l).length;
+    if (n > bestN) { best = l; bestN = n; }
+  });
+  return best;
 }
 
 function updateBulgeHint() {
@@ -407,7 +531,13 @@ async function loadConfig() {
 // ------------------------------------------------------------------ run --
 async function run() {
   const p = updatePattern();
-  if (!p) return;
+  if (!p) {
+    // updatePattern has already explained in the sidebar, but the button is
+    // what was clicked, so say it here too rather than doing nothing
+    $("runhint").innerHTML = '<span style="color:var(--bad)">The guides are not all the same '
+      + 'length. Cas-OFFinder needs one length per run — see the guide box.</span>';
+    return;
+  }
   if (!p.guides.length) { $("runhint").textContent = "Enter at least one guide."; return; }
   const g = GENOMES.find(x => x.id === $("genome").value);
   const body = {
@@ -420,6 +550,7 @@ async function run() {
     pam_side: p.side,
     gtf: (g && g.gtf) || "",
     guides: p.guides,
+    guide_ids: p.ids,
     bulge_penalty: parseInt($("pen").value || "1", 10),
     dna_bulge: parseInt($("dnab").value, 10),
     rna_bulge: parseInt($("rnab").value, 10)
@@ -483,10 +614,14 @@ function poll(job, body, genomeName) {
     }
     $("runstate").textContent = `Finished — ${d.hits.length} sites`;
     LAST = {hits: d.hits, params: body, genome: genomeName, scores: d.scores || null};
+    // carry each guide's ID onto its sites, so the table can show it, sort by
+    // it and filter on it like any other column
+    d.hits.forEach(h => { h.guide_id = guideIdOf(h, body); });
     // with scores, the highest CFD is the row that matters, not the lowest MM
     SORT = (d.scores && d.scores.applicable) ? {key: "cfd", dir: -1}
                                              : {key: "mismatches", dir: 1};
     FILTER = {text: "", maxmm: null};
+    TAB = 0;
     renderResults();
     addExportButtons($("main"));
   };
@@ -637,8 +772,10 @@ function scoreCard(hits, params) {
       ${keys.map(q => {
         const sc = guides[q];
         const num = (v, d) => (v === null || v === undefined) ? "—" : v.toFixed(d);
+        const id = (LAST.params.guide_ids || {})[q] || "";
         return `<tr>
-          <td class="seq">${esc(q)}</td>
+          <td>${id ? `<b>${esc(id)}</b><br><span class="seq" style="color:var(--muted)">${esc(q)}</span>`
+                   : `<span class="seq">${esc(q)}</span>`}</td>
           <td class="num">${(sc.offtargets || 0).toLocaleString()}</td>
           <td class="num" style="color:${specColor(sc.mit_specificity)};font-weight:600">${num(sc.mit_specificity, 1)}</td>
           <td class="num" style="color:${specColor(sc.cfd_specificity)};font-weight:600">${num(sc.cfd_specificity, 1)}</td>
@@ -670,6 +807,73 @@ function guideOf(h, params) {
   // fall back to the query with its PAM padding stripped
   const P = params.pam.length;
   return params.pam_side === "3" ? h.query.slice(0, h.query.length - P) : h.query.slice(P);
+}
+
+function guideIdOf(h, params) {
+  const ids = params.guide_ids || {};
+  return ids[guideOf(h, params)] || "";
+}
+
+function namedGuides(params) {
+  return Object.values(params.guide_ids || {}).some(id => id && !/^Guide \d+$/.test(id));
+}
+
+// a Guide column earns its place once there is more than one guide, or once
+// the guides carry names of their own
+function showGuideColumn(params) {
+  return (params.guides || []).length > 1 || namedGuides(params);
+}
+
+function guideTag(h, params) {
+  return guideIdOf(h, params) || guideOf(h, params);
+}
+
+// ------------------------------------------------------------ per guide --
+// A run of n guides is n searches that happened to share the passes over the
+// genome, so the results are kept apart: a shortlist, an alignment block, a
+// chart series and a table sheet each, in the order the guides were typed.
+
+// the run's guides in input order; a guide that found nothing still counts
+function guideOrder(params) {
+  const typed = (params.guides || []).slice();
+  const found = LAST ? [...new Set(LAST.hits.map(h => guideOf(h, params)))] : [];
+  return typed.length ? typed.concat(found.filter(g => !typed.includes(g))) : found;
+}
+
+function guideLabelOf(guide, params) {
+  return (params.guide_ids || {})[guide] || guide;
+}
+
+function multiGuide(params) {
+  return guideOrder(params).length > 1;
+}
+
+// [{guide, label, rows}] in input order, each row list in the order given
+function hitsByGuide(hits, params) {
+  const order = guideOrder(params);
+  const by = new Map(order.map(g => [g, []]));
+  hits.forEach(h => {
+    const g = guideOf(h, params);
+    if (!by.has(g)) by.set(g, []);
+    by.get(g).push(h);
+  });
+  return [...by.entries()].map(([guide, rows]) =>
+    ({guide, rows, label: guideLabelOf(guide, params)}));
+}
+
+// one colour per guide, so a series can be followed across all three charts
+const GUIDE_COLOR = ["#5b9dff", "#e2605a", "#4cb782", "#e0a33e", "#b07cff",
+                     "#43c3c9", "#e4789b", "#8c9bb5", "#c9a227", "#6fd3a3"];
+function guideColor(i) { return GUIDE_COLOR[i % GUIDE_COLOR.length]; }
+
+function chartKey(groups) {
+  return `<div class="chartkey">${groups.map((g, i) =>
+    `<span><i style="background:${guideColor(i)}"></i>${esc(g.label)}</span>`).join("")}</div>`;
+}
+
+// a heading that names its guide, so the card still stands alone in the PDF
+function sectionTitle(base, group, params) {
+  return multiGuide(params) ? `${base} — ${esc(group.label)}` : base;
 }
 
 // Columns of the view, in display order: the PAM sits where the nuclease puts it.
@@ -791,8 +995,12 @@ function alignCard(top, onTarget, params) {
       return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false, refCells)}</div>
         <div class="alnmeta">${alnMeta(h, params)}</div></div>`;
     }).join("");
-    return `<div class="alnblock">${groups.length > 1
-      ? `<div class="alnguide">Guide <b>${esc(grp.guide)}</b></div>` : ""}${head}${ref}${rows}</div>`;
+    const id = (params.guide_ids || {})[grp.guide] || "";
+    const label = id
+      ? `<b>${esc(id)}</b> <span class="seq" style="color:var(--muted)">${esc(grp.guide)}</span>`
+      : `<b>${esc(grp.guide)}</b>`;
+    return `<div class="alnblock">${(groups.length > 1 || id)
+      ? `<div class="alnguide">Guide ${label}</div>` : ""}${head}${ref}${rows}</div>`;
   }).join("");
 
   return `
@@ -829,41 +1037,14 @@ function renderResults() {
 
   const annotated = hits.some(h => h.feature);
   const hasBulgeTop = hits.some(h => h.bulge_type);
-  const ranked = rankHits(hits, params);
   const onTarget = hits.filter(isOnTarget);
-  const top = ranked.slice(0, 8);
-
-  const shortlist = `
-    <div class="card">
-      <h3>Most plausible off-targets</h3>
-      <div class="cap">${scored()
-        ? `Ranked by CFD score. Above ${CFD_HIGH} is the usual line for a site worth checking in the lab;
-           below ${CFD_MID} a site is rarely cut even though it matches.${hasBulgeTop
-             ? " Bulged sites carry no score, so they are ranked by weighted difference and listed after the scored ones." : ""}`
-        : `Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
-           A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.`}</div>
-      ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
-          `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
-      ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
-      <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
-        <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
-        ${scored() ? '<th style="cursor:default">CFD</th><th style="cursor:default">MIT</th>' : ""}
-        <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
-        ${hasBulgeTop ? '<th style="cursor:default">Bulge</th>' : ""}
-        ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
-        </tr></thead><tbody>
-        ${top.map(h => `<tr>
-          <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
-          <td class="num">${h.mismatches}</td>
-          ${scored() ? cfdCell(h) + mitCell(h) : ""}
-          <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
-              ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
-          <td class="num">${seedMismatches(h, params)}</td>
-          ${hasBulgeTop ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
-          ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
-        </tr>`).join("")}
-      </tbody></table></div>
-    </div>`;
+  const groups = hitsByGuide(hits, params);
+  // the shortlist of each guide, kept apart and in input order; the alignment
+  // then draws the same rows in the same order
+  const tops = groups.map(g => ({...g, top: rankHits(g.rows, params).slice(0, 8)}));
+  const top = tops.flatMap(g => g.top);
+  const shortlist = tops.map(g => shortlistCard(g, params,
+    {annotated, hasBulgeTop, onTarget})).join("");
 
   el.innerHTML = `
     <div class="reportbar">
@@ -889,48 +1070,131 @@ function renderResults() {
     ${alignCard(top, onTarget, params)}
     <div class="grid2">
       <div class="card"><h3>Sites by mismatch count</h3>
-        <div class="cap">Fewer mismatches means a more plausible off-target.</div>
+        <div class="cap">Fewer mismatches means a more plausible off-target.${
+          multiGuide(params) ? " One bar per guide at each count." : ""}</div>
         <div id="chart-mm"></div></div>
       <div class="card"><h3>Where the mismatches fall</h3>
-        <div class="cap">Position along the protospacer, 5′ to 3′. Seed-region mismatches matter most.</div>
+        <div class="cap">Position along the protospacer, 5′ to 3′. Seed-region mismatches matter most.${
+          multiGuide(params) ? " One bar per guide at each position." : ""}</div>
         <div id="chart-pos"></div></div>
     </div>
     <div class="card"><h3>Sites per sequence</h3>
-      <div class="cap">Top 20 chromosomes or contigs by hit count.</div>
+      <div class="cap">Top 20 chromosomes or contigs by hit count.${
+        multiGuide(params) ? " Each sequence carries one bar per guide." : ""}</div>
       <div id="chart-chrom"></div></div>
     <div class="card">
       <h3>All sites</h3>
       <div class="cap">Click a column to sort. Mismatched bases are shown in red, the PAM in amber.
-        Where a site aligns more than one way, the best alignment is shown and the alternative is noted.</div>
-      <div class="toolbar">
-        <input id="filter" placeholder="Filter by sequence name or guide…" style="width:260px">
-        <select id="mmfilter"></select>
-        <button class="ghost" id="dl">Download CSV</button>
+        Where a site aligns more than one way, the best alignment is shown and the alternative is noted.${
+        multiGuide(params) ? " Each guide has its own sheet — pick a tab." : ""}</div>
+      <div id="sheettabs"></div>
+      <div class="${multiGuide(params) ? "sheetbody" : ""}">
+        <div class="toolbar">
+          <input id="filter" placeholder="Filter by sequence name or guide…" style="width:260px">
+          <select id="mmfilter"></select>
+          <button class="ghost" id="dl">Download CSV${multiGuide(params) ? " (this sheet)" : ""}</button>
+          ${multiGuide(params) ? '<button class="ghost" id="dlall">Download CSV (all guides)</button>' : ""}
+        </div>
+        <div class="tablewrap" id="tablewrap"></div>
       </div>
-      <div class="tablewrap" id="tablewrap"></div>
     </div>`;
 
-  drawMismatchChart(hits, maxmm);
-  drawPositionChart(hits, params);
-  drawChromChart(hits);
+  drawMismatchChart(groups, params, maxmm);
+  drawPositionChart(groups, params);
+  drawChromChart(groups, params);
 
   const mf = $("mmfilter");
   mf.innerHTML = `<option value="">All mismatch counts</option>` +
     Array.from({length: maxmm + 1}, (_, i) => `<option value="${i}">≤ ${i} mismatches</option>`).join("");
-  mf.onchange = () => { FILTER.maxmm = mf.value === "" ? null : +mf.value; renderTable(); };
+  mf.onchange = () => { FILTER.maxmm = mf.value === "" ? null : +mf.value; renderSheet(); };
   addExportButtons(el);
-  $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
-  $("dl").onclick = downloadCSV;
+  $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderSheet(); };
+  $("dl").onclick = () => downloadCSV("sheet");
+  if ($("dlall")) $("dlall").onclick = () => downloadCSV("all");
   $("reportpdf").onclick = toggleReportOptions;
+  renderSheet();
+}
+
+// One shortlist per guide. The guide is in the heading, so the table needs no
+// Guide column; a single-guide run keeps the card it has always had.
+function shortlistCard(group, params, ctx) {
+  const {annotated, hasBulgeTop} = ctx;
+  const top = group.top;
+  const multi = multiGuide(params);
+  const onTarget = ctx.onTarget.filter(h => !multi || guideOf(h, params) === group.guide);
+  const withGuideTop = !multi && showGuideColumn(params);
+  return `
+    <div class="card" data-guide="${esc(group.guide)}">
+      <h3>${sectionTitle("Most plausible off-targets", group, params)}</h3>
+      ${multi ? `<div class="cap" style="margin-bottom:6px">Guide <span class="seq">${esc(group.guide)}</span> · ${group.rows.length.toLocaleString()} site${group.rows.length === 1 ? "" : "s"} found</div>` : ""}
+      <div class="cap">${scored()
+        ? `Ranked by CFD score. Above ${CFD_HIGH} is the usual line for a site worth checking in the lab;
+           below ${CFD_MID} a site is rarely cut even though it matches.${hasBulgeTop
+             ? " Bulged sites carry no score, so they are ranked by weighted difference and listed after the scored ones." : ""}`
+        : `Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
+           A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.`}</div>
+      ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
+          `${withGuideTop ? `${esc(guideTag(h, params))} at ` : ""}<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
+      ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
+      <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
+        ${withGuideTop ? '<th style="cursor:default">Guide</th>' : ""}
+        <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
+        ${scored() ? '<th style="cursor:default">CFD</th><th style="cursor:default">MIT</th>' : ""}
+        <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
+        ${hasBulgeTop ? '<th style="cursor:default">Bulge</th>' : ""}
+        ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
+        </tr></thead><tbody>
+        ${top.map(h => `<tr>
+          ${withGuideTop ? `<td>${esc(guideTag(h, params))}</td>` : ""}
+          <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
+          <td class="num">${h.mismatches}</td>
+          ${scored() ? cfdCell(h) + mitCell(h) : ""}
+          <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
+              ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
+          <td class="num">${seedMismatches(h, params)}</td>
+          ${hasBulgeTop ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
+          ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
+        </tr>`).join("")}
+      </tbody></table></div>
+    </div>`;
+}
+
+// ------------------------------------------------------------- the table --
+// The sheets: one per guide, in input order, each with its own row count.
+function sheetGroups() {
+  return hitsByGuide(LAST.hits, LAST.params);
+}
+
+function activeSheet() {
+  const groups = sheetGroups();
+  if (!multiGuide(LAST.params)) return null;
+  return groups[Math.min(TAB, groups.length - 1)] || null;
+}
+
+function renderSheet() {
+  const box = $("sheettabs");
+  const sheet = activeSheet();
+  if (box) {
+    if (!sheet) box.innerHTML = "";
+    else box.innerHTML = `<div class="sheettabs">${sheetGroups().map((g, i) =>
+      `<button type="button" class="sheettab${i === TAB ? " active" : ""}" data-tab="${i}">${
+        esc(g.label)} <span class="n">${g.rows.length.toLocaleString()}</span></button>`).join("")}</div>`;
+    box.querySelectorAll(".sheettab").forEach(b => b.onclick = () => {
+      TAB = +b.dataset.tab;
+      renderSheet();
+    });
+  }
   renderTable();
 }
 
 function filteredHits() {
-  const {hits} = LAST;
+  const sheet = activeSheet();
+  const hits = sheet ? sheet.rows : LAST.hits;
   return hits.filter(h => {
     if (FILTER.maxmm !== null && h.mismatches > FILTER.maxmm) return false;
     if (FILTER.text) {
-      const s = (h.chrom + " " + h.query + " " + h.sequence).toLowerCase();
+      const s = (h.chrom + " " + h.query + " " + h.sequence
+                 + " " + (h.guide_id || "")).toLowerCase();
       if (!s.includes(FILTER.text)) return false;
     }
     return true;
@@ -950,8 +1214,11 @@ function renderTable(rowsOverride, note) {
   const params = LAST.params;
   const [gs, ge] = guideRegion(null, params);
   const annotated = LAST.hits.some(h => h.feature);
-  const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
+  const head = [["chrom", "Chromosome"], ["position", "Position"], ["strand", "Strand"],
                 ["sequence", "Matched site"], ["mismatches", "MM"]];
+  // with one sheet per guide the Guide column says nothing the tab does not
+  const withGuide = showGuideColumn(params) && !multiGuide(params);
+  if (withGuide) head.unshift(["guide_id", "Guide"]);
   const hasBulge = LAST.hits.some(h => h.bulge_type);
   if (scored()) head.push(["cfd", "CFD"], ["mit", "MIT"]);
   if (hasBulge) head.push(["bulge_size", "Bulge"]);
@@ -960,6 +1227,7 @@ function renderTable(rowsOverride, note) {
   $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
       `<th data-k="${k}">${label}${SORT.key === k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
     <tbody>${shown.map(h => `<tr>
+      ${withGuide ? `<td>${esc(guideTag(h, params))}</td>` : ""}
       <td>${esc(h.chrom)}</td>
       <td class="num">${h.position.toLocaleString()}</td>
       <td>${h.strand}</td>
@@ -987,21 +1255,33 @@ function seqHTML(h, gs, ge) {
   }).join("");
 }
 
+function csvCell(value) {
+  // an ID typed in a spreadsheet can hold a comma or a quote
+  const s = String(value === null || value === undefined ? "" : value);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
 
-async function downloadCSV() {
+// A CSV file cannot hold sheets, so the split carries through as two
+// downloads: the sheet in front of you, or every guide in one file where the
+// guide_id column keeps them apart and the guides stay in input order.
+async function downloadCSV(scope = "sheet") {
+  const sheet = scope === "sheet" ? activeSheet() : null;
+  const stem = sheet ? "off-targets" : "off-targets-all-guides";
   // open the Save dialog first, while the click still counts as the user's
-  const target = await pickSaveTarget(exportName("off-targets", "csv"));
+  const target = await pickSaveTarget(exportName(stem, "csv", sheet && sheet.guide));
   if (!target) return;
-  const rows = filteredHits();
+  const rows = scope === "sheet" ? filteredHits() : allGuideRows();
   const params = LAST.params;
   const annotated = LAST.hits.some(h => h.feature);
-  const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
+  const header = ["guide_id", "guide", "chromosome", "position_0based", "strand", "matched_sequence",
                   "mismatches", "pam", "pam_class", "seed_mismatches",
                   "bulge_type", "bulge_size", "bulge_position", "weighted_score"]
                  .concat(scored() ? ["cfd_score", "mit_score"] : [])
                  .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
-  const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
+  const body = rows.map(h => [csvCell(guideIdOf(h, params)),
+      guideOf(h, params), h.chrom, h.position, h.strand, h.sequence, h.mismatches,
       pamRegion(h, params), pamClass(h, params), seedMismatches(h, params),
       h.bulge_type || "", h.bulge_size || 0,
       h.bulge_position === null || h.bulge_position === undefined ? "" : h.bulge_position,
@@ -1013,6 +1293,15 @@ async function downloadCSV() {
       .join(","));
   const blob = new Blob([header.join(",") + "\n" + body.join("\n")], {type: "text/csv"});
   await writeTarget(target, blob);
+}
+
+// every guide's rows, one guide's block after another in input order, each
+// block sorted and filtered the way the sheets are
+function allGuideRows() {
+  const was = TAB, out = [];
+  sheetGroups().forEach((g, i) => { TAB = i; out.push(...filteredHits()); });
+  TAB = was;
+  return out;
 }
 
 // --------------------------------------------------------------- charts --
@@ -1030,31 +1319,45 @@ function svg(w, h, inner) {
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">${inner}</svg>`;
 }
 
-function drawMismatchChart(hits, maxmm) {
-  const counts = Array.from({length: maxmm + 1}, (_, i) => hits.filter(h => h.mismatches === i).length);
+// Each chart draws one bar per guide at every category, in input order and in
+// the guide's own colour, so nothing is pooled across guides. A single-guide
+// run keeps the chart it has always had, colours included.
+function drawMismatchChart(groups, params, maxmm) {
+  const series = groups.map(g => Array.from({length: maxmm + 1},
+    (_, i) => g.rows.filter(h => h.mismatches === i).length));
+  const multi = groups.length > 1;
   const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 28};
-  const max = Math.max(1, ...counts);
-  const bw = (w - pad.l - pad.r) / counts.length;
+  const max = Math.max(1, ...series.flat());
+  const bw = (w - pad.l - pad.r) / (maxmm + 1);
+  let g = gridlines(w, h, pad, max);
+  for (let i = 0; i <= maxmm; i++) {
+    const slot = bw * 0.7 / (multi ? groups.length : 1);
+    series.forEach((counts, s) => {
+      const c = counts[i];
+      const bh = (h - pad.t - pad.b) * c / max;
+      const x = pad.l + i * bw + bw * 0.15 + (multi ? s * slot : 0);
+      const fill = multi ? guideColor(s) : (i === 0 ? "#4cb782" : (i <= 2 ? "#e2605a" : "#5b9dff"));
+      g += `<rect x="${x}" y="${h - pad.b - bh}" width="${Math.max(0.8, slot * (multi ? 0.86 : 1))}"
+              height="${bh}" fill="${fill}" rx="${multi ? 1 : 2}"><title>${
+              multi ? esc(groups[s].label) + ": " : ""}${c.toLocaleString()} sites with ${i} mismatches</title></rect>`;
+    });
+    g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 9}" text-anchor="middle">${i}</text>`;
+  }
+  g += `<text x="${w / 2}" y="${h - 0}" text-anchor="middle" style="font-size:10px">mismatches</text>`;
+  $("chart-mm").innerHTML = (multi ? chartKey(groups) : "") + svg(w, h, g);
+}
+
+function gridlines(w, h, pad, max) {
   let g = "";
-  // gridlines
   ticks(max).forEach(v => {
     const y = h - pad.b - (h - pad.t - pad.b) * v / max;
     g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
           <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
   });
-  counts.forEach((c, i) => {
-    const bh = (h - pad.t - pad.b) * c / max;
-    const x = pad.l + i * bw + bw * 0.15;
-    const y = h - pad.b - bh;
-    const fill = i === 0 ? "#4cb782" : (i <= 2 ? "#e2605a" : "#5b9dff");
-    g += `<rect x="${x}" y="${y}" width="${bw * 0.7}" height="${bh}" fill="${fill}" rx="2"><title>${c.toLocaleString()} sites with ${i} mismatches</title></rect>
-          <text x="${pad.l + i * bw + bw / 2}" y="${h - 9}" text-anchor="middle">${i}</text>`;
-  });
-  g += `<text x="${w / 2}" y="${h - 0}" text-anchor="middle" style="font-size:10px">mismatches</text>`;
-  $("chart-mm").innerHTML = svg(w, h, g);
+  return g;
 }
 
-function drawPositionChart(hits, params) {
+function positionCounts(hits, params) {
   const L = params.guide_length;
   const counts = new Array(L).fill(0);
   hits.forEach(h => {
@@ -1064,44 +1367,81 @@ function drawPositionChart(hits, params) {
       if (idx >= 0 && idx < L) counts[idx]++;
     });
   });
-  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 32};
-  const max = Math.max(1, ...counts);
-  const bw = (w - pad.l - pad.r) / L;
-  let g = "";
-  ticks(max).forEach(v => {
-    const y = h - pad.b - (h - pad.t - pad.b) * v / max;
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
-          <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
-  });
-  counts.forEach((c, i) => {
-    const bh = (h - pad.t - pad.b) * c / max;
-    const x = pad.l + i * bw + bw * 0.12;
-    // seed region = the ~8 nt next to a 3' PAM
-    const seed = params.pam_side === "3" ? i >= L - 8 : i < 8;
-    g += `<rect x="${x}" y="${h - pad.b - bh}" width="${bw * 0.76}" height="${bh}" rx="1.5"
-            fill="${seed ? "#e0a33e" : "#5b9dff"}"><title>position ${i + 1}: ${c.toLocaleString()} mismatches${seed ? " (seed)" : ""}</title></rect>`;
-    if (i === 0 || (i + 1) % 5 === 0)
-      g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 18}" text-anchor="middle">${i + 1}</text>`;
-  });
-  g += `<text x="${w / 2}" y="${h - 4}" text-anchor="middle" style="font-size:10px">protospacer position (amber = seed region)</text>`;
-  $("chart-pos").innerHTML = svg(w, h, g);
+  return counts;
 }
 
-function drawChromChart(hits) {
-  const by = {};
-  hits.forEach(h => by[h.chrom] = (by[h.chrom] || 0) + 1);
-  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 20);
-  const max = Math.max(1, ...rows.map(r => r[1]));
-  const rowH = 20, w = 900, h = rows.length * rowH + 16, labelW = 130;
+function drawPositionChart(groups, params) {
+  const L = params.guide_length;
+  const series = groups.map(g => positionCounts(g.rows, params));
+  const multi = groups.length > 1;
+  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 32};
+  const max = Math.max(1, ...series.flat());
+  const bw = (w - pad.l - pad.r) / L;
+  const isSeed = i => params.pam_side === "3" ? i >= L - 8 : i < 8;
   let g = "";
-  rows.forEach(([name, c], i) => {
-    const bw = (w - labelW - 70) * c / max;
-    const y = i * rowH + 8;
-    g += `<text x="${labelW - 8}" y="${y + 11}" text-anchor="end">${esc(name)}</text>
-          <rect x="${labelW}" y="${y + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" fill="#5b9dff" rx="2"/>
-          <text x="${labelW + bw + 7}" y="${y + 11}">${c.toLocaleString()}</text>`;
+  // with several guides the bars carry the guide's colour, so the seed region
+  // is shaded behind them instead of colouring the bars amber
+  if (multi) {
+    const from = params.pam_side === "3" ? L - 8 : 0;
+    g += `<rect x="${pad.l + from * bw}" y="${pad.t}" width="${8 * bw}"
+            height="${h - pad.t - pad.b}" fill="#e0a33e" opacity=".13"/>`;
+  }
+  g += gridlines(w, h, pad, max);
+  for (let i = 0; i < L; i++) {
+    const slot = bw * 0.76 / (multi ? groups.length : 1);
+    series.forEach((counts, s) => {
+      const c = counts[i];
+      const bh = (h - pad.t - pad.b) * c / max;
+      const x = pad.l + i * bw + bw * 0.12 + (multi ? s * slot : 0);
+      const fill = multi ? guideColor(s) : (isSeed(i) ? "#e0a33e" : "#5b9dff");
+      g += `<rect x="${x}" y="${h - pad.b - bh}" width="${Math.max(0.6, slot * (multi ? 0.9 : 1))}"
+              height="${bh}" rx="1" fill="${fill}"><title>${multi ? esc(groups[s].label) + ": " : ""}position ${
+              i + 1}: ${c.toLocaleString()} mismatches${isSeed(i) ? " (seed)" : ""}</title></rect>`;
+    });
+    if (i === 0 || (i + 1) % 5 === 0)
+      g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 18}" text-anchor="middle">${i + 1}</text>`;
+  }
+  g += `<text x="${w / 2}" y="${h - 4}" text-anchor="middle" style="font-size:10px">protospacer position (${
+    multi ? "shaded" : "amber"} = seed region)</text>`;
+  $("chart-pos").innerHTML = (multi ? chartKey(groups) : "") + svg(w, h, g);
+}
+
+function drawChromChart(groups, params) {
+  const multi = groups.length > 1;
+  // the sequences are chosen by their total, so every guide is measured
+  // against the same 20 rows, then given a bar of its own in each
+  const total = {};
+  groups.forEach(gr => gr.rows.forEach(h => total[h.chrom] = (total[h.chrom] || 0) + 1));
+  const names = Object.entries(total).sort((a, b) => b[1] - a[1]).slice(0, 20).map(r => r[0]);
+  const per = groups.map(gr => {
+    const by = {};
+    gr.rows.forEach(h => by[h.chrom] = (by[h.chrom] || 0) + 1);
+    return by;
   });
-  $("chart-chrom").innerHTML = svg(w, h, g);
+  const max = Math.max(1, ...names.flatMap(n => multi ? per.map(by => by[n] || 0) : [total[n]]));
+  const barH = multi ? 9 : 12, gapH = multi ? 2 : 0;
+  const rowH = multi ? groups.length * (barH + gapH) + 10 : 20;
+  const w = 900, h = names.length * rowH + 16, labelW = 130, span = w - labelW - 70;
+  let g = "";
+  names.forEach((name, i) => {
+    const y0 = i * rowH + 8;
+    g += `<text x="${labelW - 8}" y="${y0 + (multi ? 11 : 11)}" text-anchor="end">${esc(name)}</text>`;
+    if (!multi) {
+      const bw = span * total[name] / max;
+      g += `<rect x="${labelW}" y="${y0 + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" fill="#5b9dff" rx="2"/>
+            <text x="${labelW + bw + 7}" y="${y0 + 11}">${total[name].toLocaleString()}</text>`;
+      return;
+    }
+    groups.forEach((gr, s) => {
+      const c = per[s][name] || 0;
+      const bw = span * c / max;
+      const y = y0 + s * (barH + gapH);
+      g += `<rect x="${labelW}" y="${y}" width="${Math.max(c ? 1 : 0, bw)}" height="${barH}"
+              fill="${guideColor(s)}" rx="2"><title>${esc(gr.label)}: ${c.toLocaleString()} sites on ${esc(name)}</title></rect>
+            <text x="${labelW + bw + 7}" y="${y + barH - 1}">${c.toLocaleString()}</text>`;
+    });
+  });
+  $("chart-chrom").innerHTML = (multi ? chartKey(groups) : "") + svg(w, h, g);
 }
 
 // ---------------------------------------------------------------- export --
@@ -1403,16 +1743,38 @@ function pdfFromJPEGs(pages) {
   return new Blob([out], {type: "application/pdf"});
 }
 
-function exportName(label, ext) {
-  const guide = (LAST && LAST.params && LAST.params.queries[0])
-    ? LAST.params.queries[0].sequence.slice(0, 20) : "search";
-  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `${guide}-${slug}.${ext}`;
+function exportName(label, ext, guide) {
+  const params = (LAST && LAST.params) || null;
+  const guides = (params && params.guides) || [];
+  const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  let stem = "search";
+  if (guide) {
+    // a single sheet or card is named after its own guide, not the whole run
+    stem = slug(guideLabelOf(guide, params || {})) || slug(guide) || "search";
+  } else if (guides.length === 1) {
+    // one guide: its ID if it has one, else the sequence, as before
+    stem = slug((params.guide_ids || {})[guides[0]] || guides[0]) || "search";
+  } else if (guides.length > 1) {
+    stem = `${guides.length}-guides`;
+  }
+  return `${stem}-${slug(label)}.${ext}`;
+}
+
+// the table card holds one sheet at a time, so a card export of it is named
+// after the guide whose sheet is in front of you
+function cardGuide(card) {
+  if (card.dataset.guide && multiGuide(LAST.params)) return card.dataset.guide;
+  const wrap = card.querySelector("#tablewrap");
+  const sheet = wrap ? activeSheet() : null;
+  return sheet ? sheet.guide : null;
 }
 
 async function exportCard(card, label, format, button) {
   card.querySelectorAll(".exporterr").forEach(el => el.remove());
-  const target = await pickSaveTarget(exportName(label, format));
+  const guide = cardGuide(card);
+  // the heading already names the guide; the file name should not say it twice
+  const base = guide ? label.replace(/\s+—\s+.*$/, "") : label;
+  const target = await pickSaveTarget(exportName(base, format, guide));
   if (!target) return;
   const buttons = card.querySelectorAll(".exports button");
   card.querySelectorAll(".exporterr").forEach(el => el.remove());
@@ -1474,7 +1836,8 @@ function toggleReportOptions() {
     <div class="row">
       <button class="primary" id="reportgo" style="width:auto">Export PDF…</button>
       <button class="ghost" id="reportcancel">Cancel</button>
-      <span class="hint">One page per section. Download CSV has every site.</span>
+      <span class="hint">One page per section${LAST && multiGuide(LAST.params)
+        ? ", and one page per guide sheet in the site table" : ""}. Download CSV has every site.</span>
     </div>
   </div>`;
   button.textContent = "Hide export options";
@@ -1503,41 +1866,68 @@ function reportCards() {
 async function exportReport(button, cards, rowLimit, target) {
   // the chosen cards, in screen order, as one PDF with a page per card. The
   // site table is cut to a top slice unless every row was asked for, because
-  // the full table runs to tens of thousands of pixels and belongs in the CSV
+  // the full table runs to tens of thousands of pixels and belongs in the CSV.
+  // With several guides the table card contributes one page per sheet, each
+  // headed by its guide, so the split survives the export.
   const panel = button.closest(".reportopts") || button.parentNode;
   panel.querySelectorAll(".exporterr").forEach(el => el.remove());
+  const params = LAST.params;
   const wrap = $("tablewrap");
   const tableCard = wrap ? wrap.closest(".card") : null;
-  const cutting = tableCard && cards.includes(tableCard) && rowLimit;
-  const toolbar = cutting ? tableCard.querySelector(".toolbar") : null;
+  const withTable = tableCard && cards.includes(tableCard);
+  const groups = sheetGroups();
+  const sheets = multiGuide(params) ? groups : [null];
+  const heading = tableCard ? tableCard.querySelector("h3") : null;
+  const headingWas = heading ? heading.textContent : null;
+  const tabs = tableCard ? tableCard.querySelector("#sheettabs") : null;
+  const tabsWas = tabs ? tabs.style.display : null;
+  const toolbar = withTable ? tableCard.querySelector(".toolbar") : null;
   const toolbarWas = toolbar ? toolbar.style.display : null;
+  const tabWas = TAB;
   const was = button.textContent;
   button.disabled = true;
+
+  // one task per page: a plain card, or the table card showing one sheet
+  const tasks = [];
+  cards.forEach(card => {
+    if (card === tableCard) sheets.forEach((sheet, i) => tasks.push({card, sheet, index: i}));
+    else tasks.push({card});
+  });
+
+  const prepare = task => {
+    if (task.card !== tableCard) return;
+    if (task.sheet) {
+      TAB = task.index;
+      if (heading) heading.textContent = `All sites — ${task.sheet.label}`;
+    }
+    if (tabs) tabs.style.display = "none";
+    if (toolbar) toolbar.style.display = "none";
+    const source = task.sheet ? task.sheet.rows : LAST.hits;
+    if (!task.sheet && !rowLimit) { renderTable(); return; }   // unchanged: one guide, every row
+    const ranked = source.filter(isOnTarget).concat(rankHits(source, params));
+    const rows = rowLimit ? ranked.slice(0, rowLimit) : ranked;
+    const of = task.sheet ? ` for ${task.sheet.label}` : "";
+    renderTable(rows, source.length > rows.length
+      ? `Top ${rows.length} of ${source.length.toLocaleString()} sites${of}, ranked by weighted `
+        + `difference, on-target first. Download the CSV for every site.`
+      : `All ${source.length.toLocaleString()} sites${of}, ranked by weighted difference, on-target first.`);
+  };
+
   try {
     if (!cards.length) throw new Error("nothing is selected");
-    if (cutting) {
-      // on-target first, then the best-ranked off-targets: the same weighted
-      // order as the shortlist, so "top" means one thing in this app
-      const rows = LAST.hits.filter(isOnTarget)
-        .concat(rankHits(LAST.hits, LAST.params)).slice(0, rowLimit);
-      const total = LAST.hits.length;
-      renderTable(rows, total > rows.length
-        ? `Top ${rows.length} of ${total.toLocaleString()} sites, ranked by weighted `
-          + `difference, on-target first. Download the CSV for every site.`
-        : `All ${total.toLocaleString()} sites, ranked by weighted difference, on-target first.`);
-      if (toolbar) toolbar.style.display = "none";
-    }
     // lay every page out first, so an oversized table is reported at once
     // instead of after minutes of rendering that gets thrown away
     button.textContent = "Measuring…";
-    for (const card of cards) {
-      const size = measureCard(card);
+    for (const task of tasks) {
+      prepare(task);
+      const size = measureCard(task.card);
       checkExportSize(size.w, size.h);
     }
     const pages = [];
-    for (const card of cards) {
-      button.textContent = `Building page ${pages.length + 1} of ${cards.length}…`;
-      const canvas = await cardToCanvas(card);
+    for (const task of tasks) {
+      button.textContent = `Building page ${pages.length + 1} of ${tasks.length}…`;
+      prepare(task);
+      const canvas = await cardToCanvas(task.card);
       pages.push({bytes: canvasToJPEG(canvas), pxW: canvas.width, pxH: canvas.height,
                   cssW: +canvas.dataset.cssWidth, cssH: +canvas.dataset.cssHeight});
     }
@@ -1546,7 +1936,10 @@ async function exportReport(button, cards, rowLimit, target) {
     alertInline(panel, "Could not export the report: " + err.message);
   } finally {
     if (toolbar) toolbar.style.display = toolbarWas;
-    if (cutting) renderTable();
+    if (tabs) tabs.style.display = tabsWas;
+    if (heading && headingWas !== null) heading.textContent = headingWas;
+    TAB = tabWas;
+    if (withTable) renderSheet();
     button.textContent = was;
     button.disabled = false;
   }

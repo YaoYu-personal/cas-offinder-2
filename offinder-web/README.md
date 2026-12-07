@@ -26,7 +26,28 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   Cas-OFFinder pattern and query lines for you, so you never write the input file
   by hand.
 * **Guides** — one protospacer per line, without the PAM. They must all be the
-  same length, which is a Cas-OFFinder requirement.
+  same length, which is a Cas-OFFinder requirement. Many guides run together in
+  the same passes over the genome, so a list costs little more than one guide.
+* **Pasting from a spreadsheet** — select the ID and sequence columns in Excel,
+  Google Sheets or Numbers and paste the block straight into the guide box. The
+  app reads a two-column row in either order, skips a header row, ignores
+  quotes and stray whitespace, and accepts tab, comma or semicolon separated
+  rows. `U` is read as `T`. A row that holds no DNA sequence is reported by its
+  line number rather than dropped silently, a repeated ID is numbered, and a
+  sequence listed twice is searched once. A guide given without an ID keeps
+  showing its sequence, as before. Each guide's ID then travels with its sites
+  into the table, the shortlist, the alignment view, the specificity table, the
+  CSV (a `guide_id` column) and every PDF.
+* **One result set per guide** — a run of several guides is several searches
+  that happened to share the passes over the genome, so nothing is pooled.
+  **Most plausible off-targets** is one card per guide, the **Alignment** draws
+  one block per guide, and all three charts give each guide a bar of its own at
+  every mismatch count, protospacer position and sequence, in one colour per
+  guide. **All sites** becomes one sheet per guide, tabbed like a spreadsheet,
+  with the guide ID and that guide's site count on each tab; the **Guide**
+  column drops out of the table, since the tab already says it. The guides keep
+  the order they were typed in, everywhere. A single-guide run looks exactly as
+  it did before, Guide column included.
 * **DNA and RNA bulges** — 1 nt by default, 2 nt available, or off. A DNA bulge is an extra base
   in the genome relative to the guide; an RNA bulge is an extra base in the guide
   that the genome lacks. Cas-OFFinder itself has no bulge support, so the app
@@ -103,13 +124,22 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   50, 100, or every row. Nothing is written until you press Export PDF. The
   result is one multi-page PDF, a page per section. The table's top slice is
   the on-target sites first and then the best-ranked off-targets, by the same
-  weighted difference the shortlist uses. Use Download CSV when you want every
-  site in a spreadsheet.
+  weighted difference the shortlist uses. With several guides the split carries
+  through: each guide's shortlist is a page of its own, and the site table
+  contributes one page per sheet, headed by the guide it belongs to. Use
+  Download CSV when you want every site in a spreadsheet.
+* **CSV** — a CSV file has no sheets, so the split is two buttons instead:
+  **Download CSV (this sheet)** writes the guide whose tab is open, named after
+  it, and **Download CSV (all guides)** writes every site in one file, one
+  guide's block after another in input order, kept apart by the `guide_id`
+  column. A single-guide run keeps the one **Download CSV** button it had.
 * **Choosing the file name and folder** — every export (report, card PNG/PDF,
   CSV) asks where to save. In Chrome and Edge this is the system Save window,
   so you pick both the name and the folder, and the next export starts in the
   folder you used last. The report panel also has a File name box, prefilled
-  as `<guide>-report.pdf`. Firefox and Safari cannot pick a folder from a web
+  as `<guide>-report.pdf` for a single guide, using its ID when it has one, and
+  as `<n>-guides-report.pdf` for a list, rather than naming the whole run after
+  whichever guide happens to be first. Firefox and Safari cannot pick a folder from a web
   page: they ask for a name and save into the browser's download folder,
   unless the browser is set to ask where to save each file.
 * **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a
