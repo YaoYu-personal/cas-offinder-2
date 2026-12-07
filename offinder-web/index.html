@@ -18,6 +18,17 @@
     --bad: #e2605a;
     --good: #4cb782;
     --bulge: #b08bf0;
+    --grid: #2a2f3a;          /* chart gridlines */
+    --dim: #58616f;           /* the matched-base dots in the alignment */
+    /* one colour per guide, used by every chart and its key. They are
+       variables so an export can swap the whole set for darker ink on white */
+    --g1: #5b9dff; --g2: #e2605a; --g3: #4cb782; --g4: #e0a33e; --g5: #b07cff;
+    --g6: #43c3c9; --g7: #e4789b; --g8: #8c9bb5; --g9: #c9a227; --g10: #6fd3a3;
+    /* one colour per base: A red, C blue, G yellow, T green. The fill is the
+       chip behind a base, which carries dark ink either way; the ink is the
+       same base drawn as a bare letter, which needs darkening on white */
+    --base-a: #e2605a; --base-c: #5b9dff; --base-g: #e8c44a; --base-t: #5fb87a; --base-n: #9aa3b2;
+    --ink-a: #e2605a; --ink-c: #5b9dff; --ink-g: #e8c44a; --ink-t: #5fb87a; --ink-n: #9aa3b2;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -94,7 +105,7 @@
   .alncell.seed { background: rgba(91,157,255,.13); }
   .alncell.pamband { background: rgba(224,163,62,.14); }
   .alncell i { font-style: normal; display: block; }
-  .alnmatch { color: #58616f; }
+  .alnmatch { color: var(--dim); }
   .alnref { color: var(--text); font-weight: 600; }
   .alnpam { color: var(--warn); font-weight: 600; }
   .alngap { color: var(--bulge); font-weight: 700; }
@@ -168,6 +179,35 @@
   .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--accent-dim);
           border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; }
   @keyframes s { to { transform: rotate(360deg); } }
+  /* Exports go on white: a dark page turns into a black rectangle when it is
+     printed, pasted into a manuscript or dropped into a slide. The clone that
+     is rasterised carries this class, so only the exported copy changes and
+     the app on screen stays dark. Every colour here was checked against white:
+     the inks clear 4.5:1 and the series colours 3:1 as bar fills. */
+  .lightexport {
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #f4f6fa;
+    --line: #d4dae4;
+    --text: #15181d;
+    --muted: #525c6b;
+    --accent: #2f6fd0;
+    --accent-dim: #9cb7e4;
+    --warn: #9a6a08;
+    --bad: #c0322b;
+    --good: #1f7a4d;
+    --bulge: #6a42b8;
+    --grid: #e2e7ef;
+    --dim: #aeb6c2;
+    --ink-a: #b5352e; --ink-c: #1f5fbf; --ink-g: #8a6a06; --ink-t: #1c7a45; --ink-n: #5c6573;
+    --g1: #2f6fd0; --g2: #c0322b; --g3: #1f7a4d; --g4: #9a6a08; --g5: #7a3fc4;
+    --g6: #117a86; --g7: #b23a6b; --g8: #4a5568; --g9: #7a6a10; --g10: #2f7f6a;
+    background: #ffffff; color: #15181d;
+  }
+  .lightexport .err { background: #fdeceb; color: #7a1f1a; border-color: var(--bad); }
+  .lightexport .alnrow.target { background: rgba(47,111,208,.10); }
+  .lightexport .alncell.seed { background: rgba(47,111,208,.13); }
+  .lightexport .alncell.pamband { background: rgba(224,163,62,.20); }
 </style>
 </head>
 <body>
@@ -798,7 +838,11 @@ function scoreCard(hits, params) {
 const ALN_CELL = 17;                         // px per column
 const SEED_LEN = 8;                          // the seed, as seedMismatches counts it
 // one colour per base: A red, T green, C blue, G yellow
-const BASE_COLOR = {A: "#e2605a", C: "#5b9dff", G: "#e8c44a", T: "#5fb87a", N: "#9aa3b2"};
+// as variables, so an export can darken a bare base letter for white paper
+// while the chips keep the colours the app shows
+const BASES = ["A", "C", "G", "T", "N"];
+function baseFill(b) { return BASES.includes(b) ? `var(--base-${b.toLowerCase()})` : ""; }
+function baseInk(b) { return BASES.includes(b) ? `var(--ink-${b.toLowerCase()})` : ""; }
 
 function guideOf(h, params) {
   if (h.guide) return h.guide;
@@ -862,9 +906,10 @@ function hitsByGuide(hits, params) {
 }
 
 // one colour per guide, so a series can be followed across all three charts
-const GUIDE_COLOR = ["#5b9dff", "#e2605a", "#4cb782", "#e0a33e", "#b07cff",
-                     "#43c3c9", "#e4789b", "#8c9bb5", "#c9a227", "#6fd3a3"];
-function guideColor(i) { return GUIDE_COLOR[i % GUIDE_COLOR.length]; }
+// one colour per guide, as a variable rather than a hex, so the export clone
+// can swap the whole palette for one that reads on white
+const GUIDE_COLORS = 10;
+function guideColor(i) { return `var(--g${(i % GUIDE_COLORS) + 1})`; }
 
 function chartKey(groups) {
   return `<div class="chartkey">${groups.map((g, i) =>
@@ -928,9 +973,9 @@ function alnCells(cols, ins, params, isRef, ref) {
     const extra = ins[i] ? `<i class="alnins" title="DNA bulge: ${esc(ins[i])} is an extra base in the genome">${esc(ins[i])}</i>` : "";
     let inner;
     if (c.gap) inner = '<i class="alngap" title="RNA bulge: this guide base has no partner in the genome">–</i>';
-    else if (pamDiff) inner = `<i class="alnchip" title="the on-target PAM has ${esc(refBase)} here" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
-    else if (isRef || inPam) inner = `<i class="alnref" style="color:${BASE_COLOR[c.base] || "var(--warn)"}">${esc(c.base)}</i>`;
-    else if (c.mm) inner = `<i class="alnchip" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
+    else if (pamDiff) inner = `<i class="alnchip" title="the on-target PAM has ${esc(refBase)} here" style="background:${baseFill(c.base) || "var(--muted)"}">${esc(c.base)}</i>`;
+    else if (isRef || inPam) inner = `<i class="alnref" style="color:${baseInk(c.base) || "var(--warn)"}">${esc(c.base)}</i>`;
+    else if (c.mm) inner = `<i class="alnchip" style="background:${baseFill(c.base) || "var(--muted)"}">${esc(c.base)}</i>`;
     else inner = '<i class="alnmatch">·</i>';
     return `<span class="alncell${seed ? " seed" : ""}${inPam ? " pamband" : ""}">${inner}${extra}</span>`;
   }).join("");
@@ -1015,7 +1060,7 @@ function alignCard(top, onTarget, params) {
       <div class="hint alnkey">
         <span><i class="alnmatch" style="display:inline">·</i> matches the guide</span>
         <span>boxed: the base the genome carries instead ${["A", "T", "C", "G"].map(b =>
-          `<i class="alnchip" style="display:inline-block;width:14px;background:${BASE_COLOR[b]}">${b}</i>`).join("")}</span>
+          `<i class="alnchip" style="display:inline-block;width:14px;background:${baseFill(b)}">${b}</i>`).join("")}</span>
         ${hasRna ? '<span><i class="alngap" style="display:inline">–</i> RNA bulge: a guide base with no partner in the genome</span>' : ""}
         ${hasDna ? '<span><i class="alnins" style="position:static;display:inline-block;transform:none;box-shadow:none">C</i> DNA bulge: an extra genomic base, drawn between the two columns it falls between</span>' : ""}
       </div>
@@ -1336,9 +1381,10 @@ function drawMismatchChart(groups, params, maxmm) {
       const c = counts[i];
       const bh = (h - pad.t - pad.b) * c / max;
       const x = pad.l + i * bw + bw * 0.15 + (multi ? s * slot : 0);
-      const fill = multi ? guideColor(s) : (i === 0 ? "#4cb782" : (i <= 2 ? "#e2605a" : "#5b9dff"));
+      const fill = multi ? guideColor(s)
+        : (i === 0 ? "var(--good)" : (i <= 2 ? "var(--bad)" : "var(--accent)"));
       g += `<rect x="${x}" y="${h - pad.b - bh}" width="${Math.max(0.8, slot * (multi ? 0.86 : 1))}"
-              height="${bh}" fill="${fill}" rx="${multi ? 1 : 2}"><title>${
+              height="${bh}" style="fill:${fill}" rx="${multi ? 1 : 2}"><title>${
               multi ? esc(groups[s].label) + ": " : ""}${c.toLocaleString()} sites with ${i} mismatches</title></rect>`;
     });
     g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 9}" text-anchor="middle">${i}</text>`;
@@ -1351,7 +1397,7 @@ function gridlines(w, h, pad, max) {
   let g = "";
   ticks(max).forEach(v => {
     const y = h - pad.b - (h - pad.t - pad.b) * v / max;
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" style="stroke:var(--grid)"/>
           <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
   });
   return g;
@@ -1384,7 +1430,7 @@ function drawPositionChart(groups, params) {
   if (multi) {
     const from = params.pam_side === "3" ? L - 8 : 0;
     g += `<rect x="${pad.l + from * bw}" y="${pad.t}" width="${8 * bw}"
-            height="${h - pad.t - pad.b}" fill="#e0a33e" opacity=".13"/>`;
+            height="${h - pad.t - pad.b}" style="fill:var(--warn)" opacity=".13"/>`;
   }
   g += gridlines(w, h, pad, max);
   for (let i = 0; i < L; i++) {
@@ -1393,9 +1439,9 @@ function drawPositionChart(groups, params) {
       const c = counts[i];
       const bh = (h - pad.t - pad.b) * c / max;
       const x = pad.l + i * bw + bw * 0.12 + (multi ? s * slot : 0);
-      const fill = multi ? guideColor(s) : (isSeed(i) ? "#e0a33e" : "#5b9dff");
+      const fill = multi ? guideColor(s) : (isSeed(i) ? "var(--warn)" : "var(--accent)");
       g += `<rect x="${x}" y="${h - pad.b - bh}" width="${Math.max(0.6, slot * (multi ? 0.9 : 1))}"
-              height="${bh}" rx="1" fill="${fill}"><title>${multi ? esc(groups[s].label) + ": " : ""}position ${
+              height="${bh}" rx="1" style="fill:${fill}"><title>${multi ? esc(groups[s].label) + ": " : ""}position ${
               i + 1}: ${c.toLocaleString()} mismatches${isSeed(i) ? " (seed)" : ""}</title></rect>`;
     });
     if (i === 0 || (i + 1) % 5 === 0)
@@ -1428,7 +1474,7 @@ function drawChromChart(groups, params) {
     g += `<text x="${labelW - 8}" y="${y0 + (multi ? 11 : 11)}" text-anchor="end">${esc(name)}</text>`;
     if (!multi) {
       const bw = span * total[name] / max;
-      g += `<rect x="${labelW}" y="${y0 + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" fill="#5b9dff" rx="2"/>
+      g += `<rect x="${labelW}" y="${y0 + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" style="fill:var(--accent)" rx="2"/>
             <text x="${labelW + bw + 7}" y="${y0 + 11}">${total[name].toLocaleString()}</text>`;
       return;
     }
@@ -1437,7 +1483,7 @@ function drawChromChart(groups, params) {
       const bw = span * c / max;
       const y = y0 + s * (barH + gapH);
       g += `<rect x="${labelW}" y="${y}" width="${Math.max(c ? 1 : 0, bw)}" height="${barH}"
-              fill="${guideColor(s)}" rx="2"><title>${esc(gr.label)}: ${c.toLocaleString()} sites on ${esc(name)}</title></rect>
+              style="fill:${guideColor(s)}" rx="2"><title>${esc(gr.label)}: ${c.toLocaleString()} sites on ${esc(name)}</title></rect>
             <text x="${labelW + bw + 7}" y="${y + barH - 1}">${c.toLocaleString()}</text>`;
     });
   });
@@ -1454,6 +1500,11 @@ function collectCSS() {
 }
 
 const MAX_EXPORT_PX = 8000;   // beyond this a canvas starts failing silently
+// Exports are rendered on white: the dark page would otherwise come out as a
+// black rectangle in a printout, a manuscript figure or a slide. The clone
+// carries the .lightexport class, which swaps the theme's variables; these two
+// are the page colours around it, which are inline styles on the holder.
+const EXPORT_BG = "#ffffff", EXPORT_INK = "#15181d";
 
 function copyLiveState(source, clone) {
   // cloneNode copies attributes, not live values, so a <select> in the clone
@@ -1514,11 +1565,12 @@ function layOutCard(card) {
   clone.style.width = cardWidth + "px";
 
   const holder = document.createElement("div");
+  holder.className = "lightexport";
   // the clone has no <body> above it, so the page's body rules do not reach
   // it. Set the properties individually: the `font` shorthand would reset
   // line-height and silently make every table row taller than on screen.
   const page = getComputedStyle(document.body);
-  holder.style.color = page.color;
+  holder.style.color = EXPORT_INK;
   holder.style.fontFamily = page.fontFamily;
   holder.style.fontSize = page.fontSize;
   // as a unitless ratio, so smaller text inside the card (the run log) inherits
@@ -1526,7 +1578,7 @@ function layOutCard(card) {
   // body's line height onto 11.5px monospace and over-measure every line
   const lhRatio = parseFloat(page.lineHeight) / parseFloat(page.fontSize);
   if (isFinite(lhRatio) && lhRatio > 0) holder.style.lineHeight = String(lhRatio);
-  holder.style.background = page.backgroundColor;
+  holder.style.background = EXPORT_BG;
   holder.style.display = "inline-block";
   holder.appendChild(clone);
 
@@ -1579,7 +1631,6 @@ function layOutCard(card) {
 
 async function cardToCanvas(card, scale = 2) {
   const {w, h, holder} = layOutCard(card);
-  const page = getComputedStyle(document.body);
   checkExportSize(w, h);
   scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
 
@@ -1614,7 +1665,7 @@ async function cardToCanvas(card, scale = 2) {
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = page.backgroundColor || "#0f1115";
+  ctx.fillStyle = EXPORT_BG;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.drawImage(img, 0, 0);

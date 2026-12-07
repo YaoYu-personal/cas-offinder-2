@@ -118,6 +118,13 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   summary, the shortlist or the table can be saved as it appears. Both are made
   in the browser with no library and no network, so they work offline. A very
   long table cannot be rasterised; filter it down or use the CSV.
+* **Exports come out on white** — the app is dark on screen, but a dark export
+  is a black rectangle in a printout, a manuscript figure or a slide, so the
+  copy that is rasterised carries a light theme: white page, near-black text,
+  pale gridlines, and darker series and base colours chosen to read on white
+  (the inks clear 4.5:1 and the bars 3:1). The coloured chips in the alignment
+  keep the colours the app shows, since they carry dark ink of their own. The
+  app on screen does not change.
 * **Export full report (PDF)** — a button above the results opens a short list
   of options: which sections to include (run log, summary, shortlist, each
   chart, the site table) and how many sites the table should carry — top 20,
