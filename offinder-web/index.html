@@ -1,0 +1,1606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cas-OFFinder — off-target search</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --line: #2a2f3a;
+    --text: #e6e8ec;
+    --muted: #9aa3b2;
+    --accent: #5b9dff;
+    --accent-dim: #2f4f85;
+    --warn: #e0a33e;
+    --bad: #e2605a;
+    --good: #4cb782;
+    --bulge: #b08bf0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    padding: 18px 24px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 12.5px; }
+  .wrap { display: grid; grid-template-columns: 380px 1fr; gap: 0; min-height: calc(100vh - 61px); }
+  .side { border-right: 1px solid var(--line); padding: 18px; background: var(--panel); }
+  .main { padding: 18px 24px 60px; overflow-x: hidden; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+       margin: 22px 0 8px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  input, select, textarea, button {
+    font-family: inherit; font-size: 13px; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 9px; width: 100%;
+  }
+  textarea { font-family: var(--mono); min-height: 92px; resize: vertical; letter-spacing: .4px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent-dim); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; min-width: 0; }
+  .field { margin-bottom: 12px; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #07101f;
+    font-weight: 600; cursor: pointer; padding: 10px;
+  }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; cursor: pointer; width: auto; padding: 5px 10px; font-size: 12px; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .pattern-box {
+    font-family: var(--mono); font-size: 12.5px; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 9px;
+    word-break: break-all; letter-spacing: .5px;
+  }
+  .pattern-box .pam { color: var(--warn); }
+  .status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--good); } .dot.bad { background: var(--bad); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 16px 18px; margin-bottom: 16px; }
+  .card h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  .card .cap { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .wrap { grid-template-columns: 1fr; } }
+  .stats { display: flex; gap: 26px; flex-wrap: wrap; }
+  .stat .n { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase;
+       letter-spacing: .05em; cursor: pointer; user-select: none; position: sticky; top: 0;
+       background: var(--panel); }
+  td.seq { font-family: var(--mono); letter-spacing: .6px; }
+  td.seq .mm { color: var(--bad); font-weight: 600; }
+  td.seq .pamr { color: var(--warn); }
+  /* alignment view: one column per guide base, so every row lines up */
+  .alnblock { margin-bottom: 16px; overflow-x: auto; padding-bottom: 2px; }
+  .alnblock + .alnblock { border-top: 1px solid var(--line); padding-top: 12px; }
+  .alnguide { font-size: 11.5px; color: var(--muted); margin: 0 0 6px; }
+  .alnguide b { font-family: var(--mono); color: var(--text); font-weight: 600; letter-spacing: .5px; }
+  .alnrow { display: flex; align-items: center; gap: 14px; }
+  .alnrow.target { background: rgba(91,157,255,.08); border-radius: 4px; }
+  .alnseq { display: flex; flex: none; font-family: var(--mono); }
+  .alncell { position: relative; width: 17px; height: 20px; line-height: 20px; text-align: center;
+             font-size: 12.5px; flex: none; }
+  .alncell.seed { background: rgba(91,157,255,.13); }
+  .alncell.pamband { background: rgba(224,163,62,.14); }
+  .alncell i { font-style: normal; display: block; }
+  .alnmatch { color: #58616f; }
+  .alnref { color: var(--text); font-weight: 600; }
+  .alnpam { color: var(--warn); font-weight: 600; }
+  .alngap { color: var(--bulge); font-weight: 700; }
+  .alnchip { color: #0f1115; font-weight: 700; border-radius: 3px; height: 16px;
+             line-height: 16px; margin: 2px 1px; }
+  /* a DNA bulge's extra genomic base sits on the boundary between two columns
+     and takes no width of its own, so the rows below still line up */
+  .alnins { position: absolute; left: 0; top: 4px; transform: translateX(-50%); z-index: 1;
+            width: 11px; font-size: 9px; height: 12px; line-height: 12px; letter-spacing: 0;
+            color: #0f1115; background: var(--bulge); border-radius: 2px; font-weight: 700;
+            box-shadow: 0 0 0 1.5px var(--panel); }
+  .alnband { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+             text-align: center; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line);
+             line-height: 15px; }
+  .alnband.pam { color: var(--warn); }
+  .alntick { font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 14px; }
+  .alnmeta { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .alnkey { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tablewrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .log { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--panel-2);
+         border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 180px;
+         overflow: auto; white-space: pre-wrap; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .err { border-color: var(--bad); color: #ffd9d7; background: #2a1718; }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 99px;
+           background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .card { position: relative; }
+  .reportbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .reportbar .hint { margin: 0; }
+  .reportopts { width: 100%; margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line);
+                border-radius: 10px; background: var(--panel); }
+  .reportopts h4 { margin: 0 0 8px; font-size: 13px; }
+  .reportopts label { display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+                      padding: 3px 0; cursor: pointer; white-space: nowrap; }
+  .reportopts label input { flex: 0 0 auto; width: auto; margin: 0; }
+  .reportopts .cols { display: grid; gap: 2px 24px; margin-bottom: 6px;
+                      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  .reportopts .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .reportopts .row > * { flex: 0 0 auto; }
+  .reportopts .row select { width: 300px; flex: 0 0 auto; }
+  .reportopts .row button { width: auto; flex: 0 0 auto; }
+  .exports { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
+  .exports button {
+    width: auto; padding: 3px 9px; font-size: 11px; cursor: pointer;
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--line);
+  }
+  .exports button:hover { color: var(--text); border-color: var(--accent-dim); }
+  .exports button:disabled { opacity: .5; cursor: default; }
+  .exporting { outline: 1px solid var(--accent-dim); }
+  .toolbar input, .toolbar select { width: auto; }
+  svg text { fill: var(--muted); font-size: 10.5px; }
+  .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--accent-dim);
+          border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cas-OFFinder</h1>
+  <span class="sub">off-target site search and visualization · local<span id="appver"></span></span>
+  <span class="sub" id="binstatus" style="margin-left:auto"></span>
+</header>
+
+<div class="wrap">
+  <aside class="side">
+    <h2>Genome</h2>
+    <div class="field">
+      <select id="genome"></select>
+      <div class="status" style="margin-top:6px"><span class="dot" id="gdot"></span><span id="gstat">—</span></div>
+    </div>
+    <div class="field">
+      <label for="gpath">Path to FASTA folder or .2bit file</label>
+      <input id="gpath" placeholder="C:\genomes\hg38" spellcheck="false">
+      <div class="hint">Saved per genome. Point it at a single FASTA or .2bit file, or a folder of chromosome FASTA files.</div>
+    </div>
+    <div class="field">
+      <label for="ggtf">Gene annotation GTF <span style="opacity:.7">(optional)</span></label>
+      <input id="ggtf" placeholder="…/hg38.analysisSet.ncbiRefSeq.gtf" spellcheck="false">
+      <div class="status" style="margin-top:6px"><span class="dot" id="tdot"></span><span id="tstat">—</span></div>
+    </div>
+
+    <h2>Nuclease</h2>
+    <div class="field">
+      <label for="nuclease">Preset</label>
+      <select id="nuclease"></select>
+    </div>
+    <div class="row field">
+      <div>
+        <label for="pam">PAM</label>
+        <input id="pam" spellcheck="false" style="font-family:var(--mono)">
+      </div>
+      <div style="flex:0 0 96px">
+        <label for="pamside">Side</label>
+        <select id="pamside"><option value="3">3′</option><option value="5">5′</option></select>
+      </div>
+    </div>
+
+    <h2>Guides</h2>
+    <div class="field">
+      <label for="guides">One protospacer per line, without PAM</label>
+      <textarea id="guides" spellcheck="false" placeholder="GGCCGACCTGTCGCTGACGC&#10;CGCCAGCGTCAGCGACAGGT"></textarea>
+      <div class="hint" id="guidehint"></div>
+    </div>
+    <div class="row field">
+      <div>
+        <label for="dnab">DNA bulge</label>
+        <select id="dnab"><option value="0">0</option><option value="1" selected>1 nt</option><option value="2">2 nt</option></select>
+      </div>
+      <div>
+        <label for="rnab">RNA bulge</label>
+        <select id="rnab"><option value="0">0</option><option value="1" selected>1 nt</option><option value="2">2 nt</option></select>
+      </div>
+      <div style="flex:0 0 92px">
+        <label for="pen">Penalty/nt</label>
+        <input id="pen" type="number" min="1" max="6" value="1">
+      </div>
+    </div>
+    <div class="hint" id="bulgehint" style="margin:-8px 0 12px"></div>
+    <div class="row field">
+      <div>
+        <label for="mm">Difference budget</label>
+        <input id="mm" type="number" min="0" max="5" value="4">
+      </div>
+      <div>
+        <label for="device">Compute</label>
+        <select id="device">
+          <option value="C">CPU</option>
+          <option value="G">GPU</option>
+          <option value="A">Accelerator</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Search pattern sent to Cas-OFFinder</label>
+      <div class="pattern-box" id="patternbox">—</div>
+    </div>
+
+    <button class="primary" id="run">Search for off-targets</button>
+    <button class="primary" id="stop" style="display:none;background:var(--bad);border-color:var(--bad);color:#2a0f0e">Stop search</button>
+    <div class="hint" id="runhint" style="text-align:center"></div>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="card" id="logcard" style="display:none">
+      <h3>Run log</h3>
+      <div class="cap" id="runstate"></div>
+      <div class="log" id="log"></div>
+    </div>
+    <div id="results"></div>
+    <div class="empty" id="placeholder">
+      Enter a guide sequence and a genome path, then run a search.
+    </div>
+  </main>
+</div>
+
+<script>
+const PRESETS = [
+  {id:"spcas9",   name:"SpCas9 — NGG",            pam:"NGG",      side:"3", len:20},
+  {id:"spcas9nag",name:"SpCas9 — NAG (weak)",     pam:"NAG",      side:"3", len:20},
+  {id:"spcas9nrg",name:"SpCas9 — NRG (NGG+NAG)",  pam:"NRG",      side:"3", len:20},
+  {id:"sacas9",   name:"SaCas9 — NNGRRT",         pam:"NNGRRT",   side:"3", len:21},
+  {id:"stcas9",   name:"StCas9 — NNAGAAW",        pam:"NNAGAAW",  side:"3", len:20},
+  {id:"nmcas9",   name:"NmCas9 — NNNNGMTT",       pam:"NNNNGMTT", side:"3", len:24},
+  {id:"cas12a",   name:"Cas12a/Cpf1 — TTTV (5′)", pam:"TTTV",     side:"5", len:23},
+  {id:"custom",   name:"Custom",                  pam:"NGG",      side:"3", len:20},
+];
+
+const $ = id => document.getElementById(id);
+let CONFIG = {genomes: [], binary: null, devices: []};
+let GENOMES = [];
+let LAST = null;
+let JOB = null;
+let SORT = {key: "mismatches", dir: 1};
+let FILTER = {text: "", maxmm: null};
+
+// ---------------------------------------------------------------- setup --
+function initPresets() {
+  $("nuclease").innerHTML = PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+  $("nuclease").onchange = () => {
+    const p = PRESETS.find(x => x.id === $("nuclease").value);
+    if (p.id !== "custom") { $("pam").value = p.pam; $("pamside").value = p.side; }
+    updatePattern();
+  };
+  $("nuclease").value = "spcas9";
+  $("pam").value = "NGG";
+}
+
+function guideList() {
+  return $("guides").value.split(/\r?\n/).map(s => s.trim().toUpperCase())
+    .filter(s => s.length > 0);
+}
+
+function updatePattern() {
+  const guides = guideList();
+  const pam = ($("pam").value || "").toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
+  const side = $("pamside").value;
+  const lens = [...new Set(guides.map(g => g.length))];
+  const len = lens.length === 1 ? lens[0] : (lens.length === 0 ? 20 : null);
+
+  if (len === null) {
+    $("patternbox").innerHTML = `<span style="color:var(--bad)">Guides have different lengths (${lens.join(", ")}). Cas-OFFinder needs them all the same length.</span>`;
+    $("guidehint").textContent = `${guides.length} guides, mixed lengths`;
+    return null;
+  }
+  const ns = "N".repeat(len);
+  const pattern = side === "3" ? ns + pam : pam + ns;
+  const html = side === "3"
+    ? `${ns}<span class="pam">${pam}</span>`
+    : `<span class="pam">${pam}</span>${ns}`;
+  $("patternbox").innerHTML = html + ` <span class="badge">${pattern.length} nt</span>`;
+  $("guidehint").textContent = guides.length
+    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt each`
+    : "";
+  return {pattern, len, pam, side, guides};
+}
+
+function updateBulgeHint() {
+  const d = parseInt($("dnab").value, 10), r = parseInt($("rnab").value, 10);
+  const budget = parseInt($("mm").value || "0", 10);
+  const pen = parseInt($("pen").value || "1", 10);
+  const sizes = [0];
+  for (let k = 1; k <= Math.max(d, r); k++) sizes.push(k);
+
+  const passes = [];
+  if (budget >= 0) passes.push(`no bulge: ${budget} mismatches`);
+  for (let k = 1; k <= d; k++) if (pen * k <= budget) passes.push(`DNA ${k} nt: ${budget - pen * k}`);
+  for (let k = 1; k <= r; k++) if (pen * k <= budget) passes.push(`RNA ${k} nt: ${budget - pen * k}`);
+
+  const skipped = (d + r + 1) - passes.length;
+  $("bulgehint").textContent =
+    `A mismatch costs 1, a bulge ${pen} per nt, budget ${budget}. `
+    + `${passes.length} pass${passes.length === 1 ? "" : "es"} over the genome — ${passes.join("; ")}.`
+    + (skipped > 0 ? ` ${skipped} bulge size${skipped === 1 ? " costs" : "s cost"} more than the budget and ${skipped === 1 ? "is" : "are"} skipped.` : "");
+}
+
+function queriesFor(p, mm) {
+  const pad = "N".repeat(p.pam.length);
+  return p.guides.map(g => ({
+    sequence: p.side === "3" ? g + pad : pad + g,
+    mismatches: mm
+  }));
+}
+
+// -------------------------------------------------------------- genomes --
+function renderGenomeStatus() {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (!g) return;
+  $("gpath").value = g.path || "";
+  const dot = $("gdot"), stat = $("gstat");
+  if (!g.path) { dot.className = "dot"; stat.textContent = "No path set"; }
+  else if (g.exists) {
+    dot.className = "dot ok";
+    stat.textContent = g.kind === "directory"
+      ? `Folder found, ${g.file_count} sequence file${g.file_count === 1 ? "" : "s"}`
+      : `${g.kind.toUpperCase()} file found`;
+  } else { dot.className = "dot bad"; stat.textContent = "Path not found on this machine"; }
+
+  $("ggtf").value = g.gtf || "";
+  const td = $("tdot"), ts = $("tstat");
+  if (!g.gtf) { td.className = "dot"; ts.textContent = "No GTF — hits will have no gene names"; }
+  else if (g.gtf_exists) { td.className = "dot ok"; ts.textContent = "GTF found — hits will be annotated"; }
+  else { td.className = "dot bad"; ts.textContent = "GTF not found on this machine"; }
+}
+
+async function saveGenomes() {
+  const r = await fetch("/api/genomes", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({genomes: GENOMES.map(g => ({id: g.id, name: g.name, species: g.species, path: g.path, gtf: g.gtf || ""}))})
+  });
+  const d = await r.json();
+  GENOMES = d.genomes;
+  renderGenomeStatus();
+}
+
+async function loadConfig() {
+  const r = await fetch("/api/config");
+  CONFIG = await r.json();
+  GENOMES = CONFIG.genomes;
+  $("genome").innerHTML = GENOMES.map(g => `<option value="${g.id}">${g.name}</option>`).join("");
+  renderGenomeStatus();
+  if (CONFIG.app_version) $("appver").textContent = " · " + CONFIG.app_version;
+  // only offer device types the binary actually reports
+  const kinds = new Set((CONFIG.devices || []).map(d => d.type));
+  [["C", "CPU"], ["G", "GPU"], ["A", "Accelerator"]].forEach(([val, label]) => {
+    const opt = $("device").querySelector(`option[value="${val}"]`);
+    if (!opt) return;
+    const have = kinds.has(label.toUpperCase()) || (label === "Accelerator" && kinds.has("ACCELERATOR"));
+    if (CONFIG.binary && !have) {
+      opt.disabled = true;
+      opt.textContent = label + " — none detected";
+    } else {
+      opt.disabled = false;
+      opt.textContent = label;
+    }
+  });
+
+  const bs = $("binstatus");
+  if (CONFIG.binary) {
+    const dev = (CONFIG.devices || []).length;
+    bs.innerHTML = `<span class="badge">cas-offinder v${CONFIG.version || "?"} · ${dev} OpenCL device${dev === 1 ? "" : "s"}</span>`;
+    $("device").value = (CONFIG.devices || []).some(d => d.type === "GPU") ? "G" : "C";
+  } else {
+    bs.innerHTML = `<span class="badge" style="border-color:var(--warn);color:var(--warn)">no binary found — using the slow Python fallback</span>`;
+  }
+}
+
+// ------------------------------------------------------------------ run --
+async function run() {
+  const p = updatePattern();
+  if (!p) return;
+  if (!p.guides.length) { $("runhint").textContent = "Enter at least one guide."; return; }
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  const body = {
+    genome_path: $("gpath").value.trim(),
+    pattern: p.pattern,
+    queries: queriesFor(p, parseInt($("mm").value || "0", 10)),
+    device: $("device").value,
+    guide_length: p.len,
+    pam: p.pam,
+    pam_side: p.side,
+    gtf: (g && g.gtf) || "",
+    guides: p.guides,
+    bulge_penalty: parseInt($("pen").value || "1", 10),
+    dna_bulge: parseInt($("dnab").value, 10),
+    rna_bulge: parseInt($("rnab").value, 10)
+  };
+  $("run").style.display = "none";
+  $("stop").style.display = "";
+  $("stop").disabled = false;
+  $("stop").textContent = "Stop search";
+  $("runhint").innerHTML = '<span class="spin"></span> starting…';
+  $("placeholder").style.display = "none";
+  $("logcard").style.display = "";
+  $("log").textContent = "";
+
+  const r = await fetch("/api/run", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (d.error) {
+    showRunButton(); $("runhint").textContent = "";
+    $("log").textContent = d.error; $("logcard").classList.add("err");
+    $("runstate").textContent = "Could not start";
+    return;
+  }
+  $("logcard").classList.remove("err");
+  JOB = d.job;
+  poll(d.job, body, g ? g.name : "");
+}
+
+function showRunButton() {
+  $("run").style.display = "";
+  $("run").disabled = false;
+  $("stop").style.display = "none";
+}
+
+async function stopRun() {
+  if (!JOB) return;
+  $("stop").disabled = true;
+  $("stop").textContent = "Stopping…";
+  await fetch("/api/stop/" + JOB, {method: "POST"});
+}
+
+function poll(job, body, genomeName) {
+  const tick = async () => {
+    const r = await fetch("/api/job/" + job);
+    const d = await r.json();
+    $("log").textContent = (d.log || []).join("\n");
+    $("log").scrollTop = $("log").scrollHeight;
+    if (d.state === "running") {
+      $("runstate").innerHTML = '<span class="spin"></span> searching…';
+      setTimeout(tick, 700);
+      return;
+    }
+    showRunButton(); $("runhint").textContent = "";
+    if (d.state === "stopped") {
+      $("runstate").textContent = "Stopped";
+      return;
+    }
+    if (d.state === "error") {
+      $("runstate").textContent = "Failed";
+      $("logcard").classList.add("err");
+      return;
+    }
+    $("runstate").textContent = `Finished — ${d.hits.length} sites`;
+    LAST = {hits: d.hits, params: body, genome: genomeName, scores: d.scores || null};
+    // with scores, the highest CFD is the row that matters, not the lowest MM
+    SORT = (d.scores && d.scores.applicable) ? {key: "cfd", dir: -1}
+                                             : {key: "mismatches", dir: 1};
+    FILTER = {text: "", maxmm: null};
+    renderResults();
+    addExportButtons($("main"));
+  };
+  tick();
+}
+
+// -------------------------------------------------------------- results --
+function pamRegion(h, params) {
+  const P = params.pam.length;
+  return params.pam_side === "3" ? h.sequence.slice(-P) : h.sequence.slice(0, P);
+}
+
+function spacerLength(h, params) {
+  return h.sequence.length - params.pam.length;
+}
+
+function bulgeLabel(h) {
+  const base = (!h.bulge_type || !h.bulge_size)
+    ? "—" : `${h.bulge_type} ${h.bulge_size} nt @${h.bulge_position}`;
+  const alt = (h.alternatives || []).filter(a => a.bulge_type);
+  if (!alt.length) return base;
+  const best = alt.reduce((x, y) =>
+    (y.mismatches + y.bulge_size) < (x.mismatches + x.bulge_size) ? y : x);
+  return `${base} (also ${best.bulge_type} ${best.bulge_size} nt, ${best.mismatches} mm)`;
+}
+
+function pamClass(h, params) {
+  const r = pamRegion(h, params).toUpperCase();
+  if (params.pam_side !== "3") return r;
+  if (/GG$/.test(r)) return "NGG";
+  if (/AG$/.test(r)) return "NAG";
+  return r;
+}
+
+function seedMismatches(h, params) {
+  const L = spacerLength(h, params), gs = params.pam_side === "3" ? 0 : params.pam.length;
+  return (h.mismatch_positions || []).filter(pp => {
+    const i = pp - gs;
+    return params.pam_side === "3" ? (i >= L - 8 && i < L) : (i >= 0 && i < 8);
+  }).length;
+}
+
+const FEATURE_RANK = {exonic: 0, intronic: 1, intergenic: 2};
+
+// ---------------------------------------------------------------- scores --
+// CFD (Doench 2016) and MIT/Hsu (Hsu 2013) come from the server, one per
+// site. They apply to 3'-PAM nucleases with a 20 nt protospacer and to
+// ungapped alignments only, so a bulged site shows "—" rather than a number
+// neither score defines.
+function scored() { return !!(LAST && LAST.scores && LAST.scores.applicable); }
+
+// CFD above 0.2 is the usual "worth verifying in the lab" line.
+const CFD_HIGH = 0.2, CFD_MID = 0.05;
+
+function cfdColor(v) {
+  if (v === null || v === undefined) return "var(--muted)";
+  if (v >= CFD_HIGH) return "var(--bad)";
+  if (v >= CFD_MID) return "var(--warn)";
+  return "var(--muted)";
+}
+
+function cfdCell(h) {
+  if (h.cfd === null || h.cfd === undefined)
+    return `<td class="num" style="color:var(--muted)" title="${h.bulge_type
+      ? "neither score is defined for a bulged alignment" : "not scored"}">—</td>`;
+  return `<td class="num" style="color:${cfdColor(h.cfd)};font-weight:600">${h.cfd.toFixed(3)}</td>`;
+}
+
+function mitCell(h) {
+  if (h.mit === null || h.mit === undefined) return `<td class="num" style="color:var(--muted)">—</td>`;
+  return `<td class="num">${h.mit.toFixed(1)}</td>`;
+}
+
+function specColor(v) {
+  if (v === null || v === undefined) return "var(--muted)";
+  if (v >= 50) return "var(--good)";
+  if (v >= 20) return "var(--warn)";
+  return "var(--bad)";
+}
+
+function isOnTarget(h) { return h.mismatches === 0 && !h.bulge_type; }
+
+function hitScore(h, params) {
+  return h.mismatches + (params.bulge_penalty == null ? 1 : params.bulge_penalty) * (h.bulge_size || 0);
+}
+
+function rankHits(hits, params) {
+  const offs = hits.filter(h => !isOnTarget(h)).slice();
+  if (scored()) {
+    // scored sites first, highest CFD down; bulged sites carry no score, so
+    // they keep the weighted-difference order and follow
+    const byDist = (a, b) => hitScore(a, params) - hitScore(b, params) ||
+                             a.mismatches - b.mismatches;
+    const withScore = offs.filter(h => h.cfd !== null && h.cfd !== undefined)
+      .sort((a, b) => b.cfd - a.cfd || (b.mit ?? -1) - (a.mit ?? -1) || byDist(a, b));
+    const without = offs.filter(h => h.cfd === null || h.cfd === undefined).sort(byDist);
+    return withScore.concat(without);
+  }
+  return offs.sort((a, b) =>
+    hitScore(a, params) - hitScore(b, params) ||
+    a.mismatches - b.mismatches ||
+    (pamClass(a, params) === "NGG" ? 0 : 1) - (pamClass(b, params) === "NGG" ? 0 : 1) ||
+    (FEATURE_RANK[a.feature] ?? 3) - (FEATURE_RANK[b.feature] ?? 3) ||
+    seedMismatches(a, params) - seedMismatches(b, params));
+}
+
+function geneLabel(h) {
+  if (!h.feature) return "";
+  if (h.feature === "intergenic")
+    return h.nearest_gene ? `${h.nearest_gene} (${(h.distance_bp || 0).toLocaleString()} bp away)` : "—";
+  return h.gene || "—";
+}
+
+function guideRegion(h, params) {
+  // indices of the protospacer part of the matched sequence
+  const P = params.pam.length;
+  const L = h ? spacerLength(h, params) : params.guide_length;
+  return params.pam_side === "3" ? [0, L] : [P, P + L];
+}
+
+// Per-guide specificity: the two published aggregate scores, which fold
+// every off-target of a guide into one number for comparing guides.
+function scoreCard(hits, params) {
+  if (!LAST.scores) return "";
+  if (!LAST.scores.applicable)
+    return `<div class="card"><h3>CFD and MIT scores</h3>
+      <div class="cap" style="margin:0">${esc(LAST.scores.reason || "Not available for this search.")}</div></div>`;
+
+  const guides = LAST.scores.guides || {};
+  const keys = Object.keys(guides);
+  if (!keys.length) return "";
+  const bulges = LAST.scores.unscored_bulges || 0;
+
+  return `
+    <div class="card">
+      <h3>Guide specificity</h3>
+      <div class="cap">100 / (100 + the summed off-target scores), the aggregate from crispr.mit.edu.
+        Near 100 means every off-target found is implausible; below 20 means the guide has real competition
+        elsewhere in the genome. The on-target site itself is left out of the sum.</div>
+      <div class="tablewrap" style="max-height:none"><table><thead><tr>
+        <th style="cursor:default">Guide</th>
+        <th style="cursor:default">Off-targets</th>
+        <th style="cursor:default">MIT specificity</th>
+        <th style="cursor:default">CFD specificity</th>
+        <th style="cursor:default">Highest CFD</th>
+        <th style="cursor:default">Sites CFD ≥ ${CFD_HIGH}</th>
+      </tr></thead><tbody>
+      ${keys.map(q => {
+        const sc = guides[q];
+        const num = (v, d) => (v === null || v === undefined) ? "—" : v.toFixed(d);
+        return `<tr>
+          <td class="seq">${esc(q)}</td>
+          <td class="num">${(sc.offtargets || 0).toLocaleString()}</td>
+          <td class="num" style="color:${specColor(sc.mit_specificity)};font-weight:600">${num(sc.mit_specificity, 1)}</td>
+          <td class="num" style="color:${specColor(sc.cfd_specificity)};font-weight:600">${num(sc.cfd_specificity, 1)}</td>
+          <td class="num" style="color:${cfdColor(sc.max_cfd)}">${num(sc.max_cfd, 3)}</td>
+          <td class="num">${(sc.cfd_above_02 || 0).toLocaleString()}</td>
+        </tr>`;
+      }).join("")}
+      </tbody></table></div>
+      <div class="hint">CFD (Doench 2016) runs 0–1 per site; MIT (Hsu 2013) runs 0–100. Both were trained on
+        SpCas9 with a 20 nt protospacer, so treat them as a ranking aid for other nucleases, not an absolute.${
+        bulges ? ` ${bulges.toLocaleString()} bulged site${bulges === 1 ? " is" : "s are"} left out:
+        neither score is defined for an alignment with an inserted or deleted base.` : ""}</div>
+    </div>`;
+}
+
+// ------------------------------------------------------------- alignment --
+// The shortlist again, drawn the way an off-target table is usually read: the
+// guide across the top, then one row per site with a dot wherever the base
+// matches and the base the genome carries wherever it differs.
+const ALN_CELL = 17;                         // px per column
+const SEED_LEN = 8;                          // the seed, as seedMismatches counts it
+// one colour per base: A red, T green, C blue, G yellow
+const BASE_COLOR = {A: "#e2605a", C: "#5b9dff", G: "#e8c44a", T: "#5fb87a", N: "#9aa3b2"};
+
+function guideOf(h, params) {
+  if (h.guide) return h.guide;
+  const list = params.guides || [];
+  if (list.length === 1) return list[0];
+  // fall back to the query with its PAM padding stripped
+  const P = params.pam.length;
+  return params.pam_side === "3" ? h.query.slice(0, h.query.length - P) : h.query.slice(P);
+}
+
+// Columns of the view, in display order: the PAM sits where the nuclease puts it.
+function alnGeometry(params) {
+  const P = params.pam.length, L = params.guide_length;
+  const gs = params.pam_side === "3" ? 0 : P;      // first spacer column
+  const seedFrom = params.pam_side === "3" ? gs + Math.max(0, L - SEED_LEN) : gs;
+  const seedTo = params.pam_side === "3" ? gs + L : gs + Math.min(SEED_LEN, L);
+  return {P, L, gs, seedFrom, seedTo, N: L + P};
+}
+
+// Map one hit's matched sequence onto those columns. A bulge must not shift
+// the row: an RNA bulge (a guide base the genome lacks) leaves a gap column,
+// and a DNA bulge's extra genomic base is tucked on the boundary between two
+// columns, so it takes no column of its own.
+function alignRow(h, params) {
+  const {P, L, gs} = alnGeometry(params);
+  const cols = Array.from({length: L + P}, () => ({base: "", mm: false, gap: true}));
+  const ins = {};
+  const k = h.bulge_size || 0, bp = h.bulge_position;
+  const seq = h.sequence;
+  const spacerLen = seq.length - P;                 // L + k for DNA, L - k for RNA
+  for (let j = 0; j < seq.length; j++) {
+    const c = seq[j], mm = /[a-z]/.test(c), jg = j - gs;
+    let col;
+    if (jg < 0) col = j;                            // 5′ PAM
+    else if (jg >= spacerLen) col = gs + L + (jg - spacerLen);   // 3′ PAM
+    else if (h.bulge_type === "DNA" && k && jg >= bp && jg < bp + k) {
+      ins[gs + bp] = (ins[gs + bp] || "") + c.toUpperCase();
+      continue;
+    } else {
+      let g = jg;
+      if (h.bulge_type === "DNA" && k && jg >= bp + k) g = jg - k;
+      if (h.bulge_type === "RNA" && k && jg >= bp) g = jg + k;
+      col = gs + g;
+    }
+    if (col >= 0 && col < cols.length) cols[col] = {base: c.toUpperCase(), mm, gap: false};
+  }
+  return {cols, ins};
+}
+
+// `ref` is the guide row, so a PAM base can be compared with the PAM the
+// on-target site carries: Cas-OFFinder pads the PAM with N and never marks a
+// mismatch there, but a site reading TGG against an AGG on-target differs.
+function alnCells(cols, ins, params, isRef, ref) {
+  const {L, gs, seedFrom, seedTo} = alnGeometry(params);
+  return cols.map((c, i) => {
+    const inPam = i < gs || i >= gs + L;
+    const seed = !inPam && i >= seedFrom && i < seedTo;
+    const refBase = (ref && ref[i]) ? ref[i].base : "";
+    const pamDiff = inPam && !isRef && c.base && /^[ACGT]$/.test(refBase) && c.base !== refBase;
+    const extra = ins[i] ? `<i class="alnins" title="DNA bulge: ${esc(ins[i])} is an extra base in the genome">${esc(ins[i])}</i>` : "";
+    let inner;
+    if (c.gap) inner = '<i class="alngap" title="RNA bulge: this guide base has no partner in the genome">–</i>';
+    else if (pamDiff) inner = `<i class="alnchip" title="the on-target PAM has ${esc(refBase)} here" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
+    else if (isRef || inPam) inner = `<i class="alnref" style="color:${BASE_COLOR[c.base] || "var(--warn)"}">${esc(c.base)}</i>`;
+    else if (c.mm) inner = `<i class="alnchip" style="background:${BASE_COLOR[c.base] || "var(--muted)"}">${esc(c.base)}</i>`;
+    else inner = '<i class="alnmatch">·</i>';
+    return `<span class="alncell${seed ? " seed" : ""}${inPam ? " pamband" : ""}">${inner}${extra}</span>`;
+  }).join("");
+}
+
+function alnBanner(params) {
+  const {L, P} = alnGeometry(params);
+  const site = `<div class="alnband" style="width:${L * ALN_CELL}px">${L} bp target site</div>`;
+  const pam = `<div class="alnband pam" style="width:${P * ALN_CELL}px">PAM</div>`;
+  return params.pam_side === "3" ? site + pam : pam + site;
+}
+
+function alnRuler(params) {
+  const {N} = alnGeometry(params);
+  return Array.from({length: N}, (_, i) => {
+    const n = i + 1, show = n === 1 || n % 5 === 0 || n === N;
+    return `<span class="alncell"><i class="alntick">${show ? n : ""}</i></span>`;
+  }).join("");
+}
+
+// The guide itself, plus the PAM the on-target site actually carries.
+function alnRefCells(guide, params, onTargetHit) {
+  const pam = onTargetHit ? pamRegion(onTargetHit, params).toUpperCase() : params.pam.toUpperCase();
+  const spacer = [...guide.toUpperCase()], p = [...pam];
+  const order = params.pam_side === "3" ? spacer.concat(p) : p.concat(spacer);
+  return order.map(b => ({base: b, mm: false, gap: false}));
+}
+
+function alnMeta(h, params) {
+  const bits = [`${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}`,
+                `${h.mismatches} mm`];
+  if (h.bulge_type) bits.push(`${h.bulge_type} bulge ${h.bulge_size} nt`);
+  if (scored() && h.cfd !== null && h.cfd !== undefined) bits.push(`CFD ${h.cfd.toFixed(3)}`);
+  return bits.join(" · ");
+}
+
+function alignCard(top, onTarget, params) {
+  if (!top.length) return "";
+  const {L} = alnGeometry(params);
+  // one block per guide, each keeping the shortlist's order
+  const groups = [];
+  top.forEach(h => {
+    const g = guideOf(h, params);
+    let grp = groups.find(x => x.guide === g);
+    if (!grp) groups.push(grp = {guide: g, rows: []});
+    grp.rows.push(h);
+  });
+  const hasDna = top.some(h => h.bulge_type === "DNA");
+  const hasRna = top.some(h => h.bulge_type === "RNA");
+
+  const blocks = groups.map(grp => {
+    const ot = onTarget.find(h => guideOf(h, params) === grp.guide);
+    const head = `<div class="alnrow"><div class="alnseq">${alnBanner(params)}</div></div>
+      <div class="alnrow"><div class="alnseq">${alnRuler(params)}</div></div>`;
+    const refCells = alnRefCells(grp.guide, params, ot);
+    const ref = `<div class="alnrow target">
+      <div class="alnseq">${alnCells(refCells, {}, params, true, refCells)}</div>
+      <div class="alnmeta">${ot ? `on-target · ${esc(ot.chrom)}:${ot.position.toLocaleString()} ${ot.strand}`
+                                : "guide · no on-target site found"}</div></div>`;
+    const rows = grp.rows.map(h => {
+      const {cols, ins} = alignRow(h, params);
+      return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false, refCells)}</div>
+        <div class="alnmeta">${alnMeta(h, params)}</div></div>`;
+    }).join("");
+    return `<div class="alnblock">${groups.length > 1
+      ? `<div class="alnguide">Guide <b>${esc(grp.guide)}</b></div>` : ""}${head}${ref}${rows}</div>`;
+  }).join("");
+
+  return `
+    <div class="card">
+      <h3>Alignment</h3>
+      <div class="cap">The shortlist drawn against the guide. A dot is a base that matches; a boxed
+        base is the one the genome carries instead. The seed — the ${SEED_LEN} nt next to the PAM, where a
+        mismatch hurts most — is shaded blue, the PAM columns amber. Every base is coloured by which base it is:
+        A red, T green, C blue, G yellow. A PAM base is boxed where it differs from the one the on-target site
+        carries, which Cas-OFFinder's own mismatch count leaves out.</div>
+      ${blocks}
+      <div class="hint alnkey">
+        <span><i class="alnmatch" style="display:inline">·</i> matches the guide</span>
+        <span>boxed: the base the genome carries instead ${["A", "T", "C", "G"].map(b =>
+          `<i class="alnchip" style="display:inline-block;width:14px;background:${BASE_COLOR[b]}">${b}</i>`).join("")}</span>
+        ${hasRna ? '<span><i class="alngap" style="display:inline">–</i> RNA bulge: a guide base with no partner in the genome</span>' : ""}
+        ${hasDna ? '<span><i class="alnins" style="position:static;display:inline-block;transform:none;box-shadow:none">C</i> DNA bulge: an extra genomic base, drawn between the two columns it falls between</span>' : ""}
+      </div>
+    </div>`;
+}
+
+function renderResults() {
+  if (!LAST) return;
+  const {hits, params} = LAST;
+  const el = $("results");
+  if (!hits.length) {
+    el.innerHTML = `<div class="card"><h3>No off-target sites</h3>
+      <div class="cap">Nothing matched within ${params.queries[0].mismatches} mismatches in ${LAST.genome || "the selected genome"}.</div></div>`;
+    return;
+  }
+  const maxmm = Math.max(...hits.map(h => h.mismatches));
+  const perfect = hits.filter(isOnTarget).length;
+  const chroms = new Set(hits.map(h => h.chrom));
+
+  const annotated = hits.some(h => h.feature);
+  const hasBulgeTop = hits.some(h => h.bulge_type);
+  const ranked = rankHits(hits, params);
+  const onTarget = hits.filter(isOnTarget);
+  const top = ranked.slice(0, 8);
+
+  const shortlist = `
+    <div class="card">
+      <h3>Most plausible off-targets</h3>
+      <div class="cap">${scored()
+        ? `Ranked by CFD score. Above ${CFD_HIGH} is the usual line for a site worth checking in the lab;
+           below ${CFD_MID} a site is rarely cut even though it matches.${hasBulgeTop
+             ? " Bulged sites carry no score, so they are ranked by weighted difference and listed after the scored ones." : ""}`
+        : `Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
+           A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.`}</div>
+      ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
+          `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
+      ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
+      <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
+        <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
+        ${scored() ? '<th style="cursor:default">CFD</th><th style="cursor:default">MIT</th>' : ""}
+        <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
+        ${hasBulgeTop ? '<th style="cursor:default">Bulge</th>' : ""}
+        ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
+        </tr></thead><tbody>
+        ${top.map(h => `<tr>
+          <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
+          <td class="num">${h.mismatches}</td>
+          ${scored() ? cfdCell(h) + mitCell(h) : ""}
+          <td class="seq">${esc(pamRegion(h, params))}${pamClass(h, params) === "NGG"
+              ? ' <span class="badge" style="border-color:var(--bad);color:var(--bad)">NGG</span>' : ""}</td>
+          <td class="num">${seedMismatches(h, params)}</td>
+          ${hasBulgeTop ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
+          ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
+        </tr>`).join("")}
+      </tbody></table></div>
+    </div>`;
+
+  el.innerHTML = `
+    <div class="reportbar">
+      <button class="primary" id="reportpdf" style="width:auto">Export full report (PDF)…</button>
+      <div class="hint">Choose what goes in, then export. One PDF, a page per section.</div>
+    </div>
+    <div id="reportopts"></div>
+    <div class="card">
+      <h3>${hits.length.toLocaleString()} candidate sites</h3>
+      <div class="cap">${LAST.genome || ""} · ${params.queries.length} guide${params.queries.length > 1 ? "s" : ""} · PAM ${params.pam} (${params.pam_side}′) · difference budget ${params.queries[0].mismatches}${(params.dna_bulge || params.rna_bulge) ? `, bulge penalty ${params.bulge_penalty == null ? 1 : params.bulge_penalty}/nt` : ""}</div>
+      <div class="stats">
+        <div class="stat"><div class="n">${perfect}</div><div class="k">on-target (0 mm)</div></div>
+        ${hasBulgeTop ? `<div class="stat"><div class="n">${hits.filter(h => h.bulge_type).length.toLocaleString()}</div><div class="k">with a bulge</div></div>` : ""}
+        <div class="stat"><div class="n">${hits.filter(h => !isOnTarget(h) && h.mismatches <= 2).length.toLocaleString()}</div><div class="k">1–2 mismatches</div></div>
+        <div class="stat"><div class="n">${hits.filter(h => h.mismatches >= 3).length.toLocaleString()}</div><div class="k">3+ mismatches</div></div>
+        <div class="stat"><div class="n">${chroms.size}</div><div class="k">sequences hit</div></div>
+        ${scored() ? `<div class="stat"><div class="n">${hits.filter(h => !isOnTarget(h) && (h.cfd ?? 0) >= CFD_HIGH).length.toLocaleString()}</div><div class="k">CFD ≥ ${CFD_HIGH}</div></div>` : ""}
+        ${annotated ? `<div class="stat"><div class="n">${hits.filter(h => h.feature === "exonic" && h.mismatches > 0).length.toLocaleString()}</div><div class="k">exonic off-targets</div></div>` : ""}
+      </div>
+    </div>
+    ${scoreCard(hits, params)}
+    ${shortlist}
+    ${alignCard(top, onTarget, params)}
+    <div class="grid2">
+      <div class="card"><h3>Sites by mismatch count</h3>
+        <div class="cap">Fewer mismatches means a more plausible off-target.</div>
+        <div id="chart-mm"></div></div>
+      <div class="card"><h3>Where the mismatches fall</h3>
+        <div class="cap">Position along the protospacer, 5′ to 3′. Seed-region mismatches matter most.</div>
+        <div id="chart-pos"></div></div>
+    </div>
+    <div class="card"><h3>Sites per sequence</h3>
+      <div class="cap">Top 20 chromosomes or contigs by hit count.</div>
+      <div id="chart-chrom"></div></div>
+    <div class="card">
+      <h3>All sites</h3>
+      <div class="cap">Click a column to sort. Mismatched bases are shown in red, the PAM in amber.
+        Where a site aligns more than one way, the best alignment is shown and the alternative is noted.</div>
+      <div class="toolbar">
+        <input id="filter" placeholder="Filter by sequence name or guide…" style="width:260px">
+        <select id="mmfilter"></select>
+        <button class="ghost" id="dl">Download CSV</button>
+      </div>
+      <div class="tablewrap" id="tablewrap"></div>
+    </div>`;
+
+  drawMismatchChart(hits, maxmm);
+  drawPositionChart(hits, params);
+  drawChromChart(hits);
+
+  const mf = $("mmfilter");
+  mf.innerHTML = `<option value="">All mismatch counts</option>` +
+    Array.from({length: maxmm + 1}, (_, i) => `<option value="${i}">≤ ${i} mismatches</option>`).join("");
+  mf.onchange = () => { FILTER.maxmm = mf.value === "" ? null : +mf.value; renderTable(); };
+  addExportButtons(el);
+  $("filter").oninput = e => { FILTER.text = e.target.value.toLowerCase(); renderTable(); };
+  $("dl").onclick = downloadCSV;
+  $("reportpdf").onclick = toggleReportOptions;
+  renderTable();
+}
+
+function filteredHits() {
+  const {hits} = LAST;
+  return hits.filter(h => {
+    if (FILTER.maxmm !== null && h.mismatches > FILTER.maxmm) return false;
+    if (FILTER.text) {
+      const s = (h.chrom + " " + h.query + " " + h.sequence).toLowerCase();
+      if (!s.includes(FILTER.text)) return false;
+    }
+    return true;
+  }).sort((a, b) => {
+    const k = SORT.key;
+    // unscored sites sort below scored ones, never alphabetically
+    const miss = (k === "cfd" || k === "mit") ? -1 : "";
+    const av = a[k] ?? miss, bv = b[k] ?? miss;
+    if (av === bv) return a.chrom.localeCompare(b.chrom) || a.position - b.position;
+    return (av > bv ? 1 : -1) * SORT.dir;
+  });
+}
+
+function renderTable(rowsOverride, note) {
+  // rowsOverride is used by the report export, which shows a fixed top slice
+  const rows = rowsOverride || filteredHits();
+  const params = LAST.params;
+  const [gs, ge] = guideRegion(null, params);
+  const annotated = LAST.hits.some(h => h.feature);
+  const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
+                ["sequence", "Matched site"], ["mismatches", "MM"]];
+  const hasBulge = LAST.hits.some(h => h.bulge_type);
+  if (scored()) head.push(["cfd", "CFD"], ["mit", "MIT"]);
+  if (hasBulge) head.push(["bulge_size", "Bulge"]);
+  if (annotated) head.push(["gene", "Gene"], ["feature", "Region"]);
+  const shown = rowsOverride ? rows : rows.slice(0, 2000);
+  $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
+      `<th data-k="${k}">${label}${SORT.key === k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${shown.map(h => `<tr>
+      <td>${esc(h.chrom)}</td>
+      <td class="num">${h.position.toLocaleString()}</td>
+      <td>${h.strand}</td>
+      <td class="seq">${(() => { const [a, b] = guideRegion(h, params); return seqHTML(h, a, b); })()}</td>
+      <td class="num">${h.mismatches}</td>
+      ${scored() ? cfdCell(h) + mitCell(h) : ""}
+      ${hasBulge ? `<td>${esc(bulgeLabel(h))}</td>` : ""}
+      ${annotated ? `<td>${esc(geneLabel(h))}</td><td>${esc(h.feature || "")}</td>` : ""}
+      </tr>`).join("")}</tbody></table>
+    ${note ? `<div class="hint" style="padding:8px 10px">${esc(note)}</div>`
+      : rows.length > shown.length ? `<div class="hint" style="padding:8px 10px">Showing the first 2,000 of ${rows.length.toLocaleString()} rows — download the CSV for all of them.</div>` : ""}`;
+  $("tablewrap").querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    if (SORT.key === k) SORT.dir *= -1; else { SORT.key = k; SORT.dir = 1; }
+    renderTable();
+  });
+}
+
+function seqHTML(h, gs, ge) {
+  return [...h.sequence].map((c, i) => {
+    const inPam = i < gs || i >= ge;
+    const isMM = c === c.toLowerCase() && /[a-z]/.test(c);
+    const cls = isMM ? "mm" : (inPam ? "pamr" : "");
+    return cls ? `<span class="${cls}">${esc(c.toUpperCase())}</span>` : esc(c.toUpperCase());
+  }).join("");
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
+
+async function downloadCSV() {
+  // open the Save dialog first, while the click still counts as the user's
+  const target = await pickSaveTarget(exportName("off-targets", "csv"));
+  if (!target) return;
+  const rows = filteredHits();
+  const params = LAST.params;
+  const annotated = LAST.hits.some(h => h.feature);
+  const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
+                  "mismatches", "pam", "pam_class", "seed_mismatches",
+                  "bulge_type", "bulge_size", "bulge_position", "weighted_score"]
+                 .concat(scored() ? ["cfd_score", "mit_score"] : [])
+                 .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
+  const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
+      pamRegion(h, params), pamClass(h, params), seedMismatches(h, params),
+      h.bulge_type || "", h.bulge_size || 0,
+      h.bulge_position === null || h.bulge_position === undefined ? "" : h.bulge_position,
+      hitScore(h, params)]
+      .concat(scored() ? [h.cfd === null || h.cfd === undefined ? "" : h.cfd,
+                          h.mit === null || h.mit === undefined ? "" : h.mit.toFixed(3)] : [])
+      .concat(annotated ? [h.gene || "", h.feature || "", h.nearest_gene || "",
+                           h.distance_bp === null || h.distance_bp === undefined ? "" : h.distance_bp] : [])
+      .join(","));
+  const blob = new Blob([header.join(",") + "\n" + body.join("\n")], {type: "text/csv"});
+  await writeTarget(target, blob);
+}
+
+// --------------------------------------------------------------- charts --
+function ticks(max) {
+  // integer y-axis ticks, never repeating a label
+  const n = Math.min(4, max);
+  const step = Math.max(1, Math.ceil(max / (n || 1)));
+  const out = [];
+  for (let v = 0; v <= max; v += step) out.push(v);
+  if (out[out.length - 1] !== max) out.push(max);
+  return out;
+}
+
+function svg(w, h, inner) {
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">${inner}</svg>`;
+}
+
+function drawMismatchChart(hits, maxmm) {
+  const counts = Array.from({length: maxmm + 1}, (_, i) => hits.filter(h => h.mismatches === i).length);
+  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 28};
+  const max = Math.max(1, ...counts);
+  const bw = (w - pad.l - pad.r) / counts.length;
+  let g = "";
+  // gridlines
+  ticks(max).forEach(v => {
+    const y = h - pad.b - (h - pad.t - pad.b) * v / max;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
+          <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
+  });
+  counts.forEach((c, i) => {
+    const bh = (h - pad.t - pad.b) * c / max;
+    const x = pad.l + i * bw + bw * 0.15;
+    const y = h - pad.b - bh;
+    const fill = i === 0 ? "#4cb782" : (i <= 2 ? "#e2605a" : "#5b9dff");
+    g += `<rect x="${x}" y="${y}" width="${bw * 0.7}" height="${bh}" fill="${fill}" rx="2"><title>${c.toLocaleString()} sites with ${i} mismatches</title></rect>
+          <text x="${pad.l + i * bw + bw / 2}" y="${h - 9}" text-anchor="middle">${i}</text>`;
+  });
+  g += `<text x="${w / 2}" y="${h - 0}" text-anchor="middle" style="font-size:10px">mismatches</text>`;
+  $("chart-mm").innerHTML = svg(w, h, g);
+}
+
+function drawPositionChart(hits, params) {
+  const L = params.guide_length;
+  const counts = new Array(L).fill(0);
+  hits.forEach(h => {
+    const [gs] = guideRegion(h, params);
+    (h.mismatch_positions || []).forEach(p => {
+      const idx = p - gs;
+      if (idx >= 0 && idx < L) counts[idx]++;
+    });
+  });
+  const w = 420, h = 200, pad = {l: 44, r: 10, t: 10, b: 32};
+  const max = Math.max(1, ...counts);
+  const bw = (w - pad.l - pad.r) / L;
+  let g = "";
+  ticks(max).forEach(v => {
+    const y = h - pad.b - (h - pad.t - pad.b) * v / max;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}" stroke="#2a2f3a"/>
+          <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v.toLocaleString()}</text>`;
+  });
+  counts.forEach((c, i) => {
+    const bh = (h - pad.t - pad.b) * c / max;
+    const x = pad.l + i * bw + bw * 0.12;
+    // seed region = the ~8 nt next to a 3' PAM
+    const seed = params.pam_side === "3" ? i >= L - 8 : i < 8;
+    g += `<rect x="${x}" y="${h - pad.b - bh}" width="${bw * 0.76}" height="${bh}" rx="1.5"
+            fill="${seed ? "#e0a33e" : "#5b9dff"}"><title>position ${i + 1}: ${c.toLocaleString()} mismatches${seed ? " (seed)" : ""}</title></rect>`;
+    if (i === 0 || (i + 1) % 5 === 0)
+      g += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 18}" text-anchor="middle">${i + 1}</text>`;
+  });
+  g += `<text x="${w / 2}" y="${h - 4}" text-anchor="middle" style="font-size:10px">protospacer position (amber = seed region)</text>`;
+  $("chart-pos").innerHTML = svg(w, h, g);
+}
+
+function drawChromChart(hits) {
+  const by = {};
+  hits.forEach(h => by[h.chrom] = (by[h.chrom] || 0) + 1);
+  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 20);
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  const rowH = 20, w = 900, h = rows.length * rowH + 16, labelW = 130;
+  let g = "";
+  rows.forEach(([name, c], i) => {
+    const bw = (w - labelW - 70) * c / max;
+    const y = i * rowH + 8;
+    g += `<text x="${labelW - 8}" y="${y + 11}" text-anchor="end">${esc(name)}</text>
+          <rect x="${labelW}" y="${y + 2}" width="${Math.max(1, bw)}" height="${rowH - 8}" fill="#5b9dff" rx="2"/>
+          <text x="${labelW + bw + 7}" y="${y + 11}">${c.toLocaleString()}</text>`;
+  });
+  $("chart-chrom").innerHTML = svg(w, h, g);
+}
+
+// ---------------------------------------------------------------- export --
+// Everything here is self-contained: no html2canvas, no jsPDF, no CDN. A card
+// is drawn into a canvas through an SVG foreignObject, which is then saved as
+// a PNG, or wrapped in a hand-built PDF around a JPEG.
+
+function collectCSS() {
+  return [...document.querySelectorAll("style")].map(el => el.textContent).join("\n");
+}
+
+const MAX_EXPORT_PX = 8000;   // beyond this a canvas starts failing silently
+
+function copyLiveState(source, clone) {
+  // cloneNode copies attributes, not live values, so a <select> in the clone
+  // reports its original option rather than the one in use
+  const from = source.querySelectorAll("select, input, textarea");
+  const to = clone.querySelectorAll("select, input, textarea");
+  from.forEach((el, i) => {
+    const target = to[i];
+    if (!target) return;
+    if (el.tagName === "SELECT") {
+      target.selectedIndex = el.selectedIndex;
+      [...target.options].forEach((opt, j) => {
+        if (j === el.selectedIndex) opt.setAttribute("selected", "selected");
+        else opt.removeAttribute("selected");
+      });
+    } else if (el.type === "checkbox" || el.type === "radio") {
+      target.checked = el.checked;
+      if (el.checked) target.setAttribute("checked", "checked");
+      else target.removeAttribute("checked");
+    } else {
+      target.value = el.value;
+      target.setAttribute("value", el.value);
+    }
+  });
+}
+
+function measureCard(card) {
+  // lay the card out as it will be exported, without rasterising it, so an
+  // oversized table can be reported before any page is rendered
+  const {w, h, holder} = layOutCard(card);
+  holder.remove();
+  return {w, h};
+}
+
+function checkExportSize(w, h) {
+  if (h > MAX_EXPORT_PX || w > MAX_EXPORT_PX) {
+    throw new Error(`this view is ${w.toLocaleString()} by ${h.toLocaleString()} pixels, `
+      + `too large for an image. Filter the rows down, or use Download CSV for the full table.`);
+  }
+}
+
+function layOutCard(card) {
+  const clone = card.cloneNode(true);
+  clone.classList.remove("exporting");
+  clone.querySelectorAll(".exports").forEach(el => el.remove());
+  clone.querySelectorAll(".exporterr").forEach(el => el.remove());
+  copyLiveState(card, clone);
+  // scroll boxes are exported opened out, in both directions
+  clone.querySelectorAll(".tablewrap, .log").forEach(el => {
+    el.style.maxHeight = "none";
+    el.style.overflow = "visible";
+    el.style.width = "max-content";
+  });
+  clone.style.margin = "0";
+  // keep the on-screen width, so prose wraps the way it does in the app, and
+  // widen only if a scroll box genuinely needs more room
+  const cardWidth = Math.ceil(card.getBoundingClientRect().width);
+  clone.style.width = cardWidth + "px";
+
+  const holder = document.createElement("div");
+  // the clone has no <body> above it, so the page's body rules do not reach
+  // it. Set the properties individually: the `font` shorthand would reset
+  // line-height and silently make every table row taller than on screen.
+  const page = getComputedStyle(document.body);
+  holder.style.color = page.color;
+  holder.style.fontFamily = page.fontFamily;
+  holder.style.fontSize = page.fontSize;
+  // as a unitless ratio, so smaller text inside the card (the run log) inherits
+  // the same proportion it does on the page; an absolute value would force the
+  // body's line height onto 11.5px monospace and over-measure every line
+  const lhRatio = parseFloat(page.lineHeight) / parseFloat(page.fontSize);
+  if (isFinite(lhRatio) && lhRatio > 0) holder.style.lineHeight = String(lhRatio);
+  holder.style.background = page.backgroundColor;
+  holder.style.display = "inline-block";
+  holder.appendChild(clone);
+
+  // measure the clone itself rather than the card: anything that lays out
+  // differently in the clone is then accounted for instead of being cropped
+  holder.style.position = "fixed";
+  holder.style.left = "-100000px";
+  holder.style.top = "0";
+  document.body.appendChild(holder);
+  let w, h;
+  try {
+    // widen to the widest opened-out scroll box, if any needs it
+    let needed = cardWidth;
+    clone.querySelectorAll(".tablewrap, .log").forEach(el => {
+      needed = Math.max(needed, Math.ceil(el.getBoundingClientRect().width));
+    });
+    if (needed > cardWidth) {
+      // the card is border-box, so its padding and border eat into the width we
+      // set. Add them back, or the table runs past the card's right edge and the
+      // last column is cropped by the viewport
+      const cs = getComputedStyle(clone);
+      let frame = 0;
+      if (cs.boxSizing === "border-box") {
+        frame = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+              + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+        if (!isFinite(frame)) frame = 0;
+      }
+      clone.style.width = Math.ceil(needed + frame) + "px";
+    }
+    // the SVG rasteriser rounds fractional row heights differently from live
+    // layout, and over a long table the drift adds up to more than the card's
+    // bottom padding, cutting the last row in half. Grow the card itself by a
+    // small allowance that scales with its height, so the slack sits inside the
+    // panel rather than showing as a strip of page background. Dead space is a
+    // safe failure; a dropped row is a lost off-target
+    let box = clone.getBoundingClientRect();
+    const slack = Math.ceil(box.height * 0.015) + 6;
+    clone.style.minHeight = Math.ceil(box.height + slack) + "px";
+    box = clone.getBoundingClientRect();
+    w = Math.ceil(box.width);
+    h = Math.ceil(box.height);
+  } finally {
+    document.body.removeChild(holder);
+  }
+  holder.style.position = "";
+  holder.style.left = "";
+  holder.style.top = "";
+  return {w, h, holder};
+}
+
+async function cardToCanvas(card, scale = 2) {
+  const {w, h, holder} = layOutCard(card);
+  const page = getComputedStyle(document.body);
+  checkExportSize(w, h);
+  scale = Math.max(1, Math.min(scale, MAX_EXPORT_PX / Math.max(w, h)));
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("xmlns", svgNS);
+  svg.setAttribute("width", w);
+  svg.setAttribute("height", h);
+  const style = document.createElementNS(svgNS, "style");
+  style.textContent = collectCSS();
+  svg.appendChild(style);
+  const fo = document.createElementNS(svgNS, "foreignObject");
+  fo.setAttribute("x", 0); fo.setAttribute("y", 0);
+  fo.setAttribute("width", w); fo.setAttribute("height", h);
+  const body = document.createElement("div");
+  body.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  body.appendChild(holder);
+  fo.appendChild(body);
+  svg.appendChild(fo);
+
+  const markup = new XMLSerializer().serializeToString(svg);
+  const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error("the browser could not rasterise this card"));
+    img.src = url;
+  });
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = page.backgroundColor || "#0f1115";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.drawImage(img, 0, 0);
+  canvas.dataset.cssWidth = w;
+  canvas.dataset.cssHeight = h;
+  return canvas;
+}
+
+function saveBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// Save dialogs. Chrome and Edge open the system "Save as" window, where the
+// file name and the folder are both chosen, and the next dialog starts in the
+// folder used last. Other browsers cannot pick a folder from a page, so they
+// ask for a name only and save into the browser's download folder.
+const SAVE_TYPES = {
+  pdf: {description: "PDF document", accept: {"application/pdf": [".pdf"]}},
+  png: {description: "PNG image", accept: {"image/png": [".png"]}},
+  csv: {description: "CSV table", accept: {"text/csv": [".csv"]}},
+};
+const CAN_PICK_FOLDER = typeof window.showSaveFilePicker === "function";
+
+function withExt(name, ext) {
+  name = String(name || "").trim().replace(/[\\/:*?"<>|]+/g, "-");
+  if (!name) return "";
+  return name.toLowerCase().endsWith("." + ext) ? name : `${name}.${ext}`;
+}
+
+async function pickSaveTarget(suggested) {
+  // null when the person cancels. Call this straight from a click, before any
+  // slow work: the browser only opens the dialog during a user gesture
+  const ext = suggested.split(".").pop().toLowerCase();
+  if (CAN_PICK_FOLDER) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        id: "offinder-export", startIn: "downloads", suggestedName: suggested,
+        types: SAVE_TYPES[ext] ? [SAVE_TYPES[ext]] : undefined,
+      });
+      return {handle, name: handle.name};
+    } catch (err) {
+      if (err.name === "AbortError") return null;
+      // a blocked picker (insecure origin, policy) falls back to a download
+    }
+  }
+  const typed = window.prompt(
+    "Save as (this browser saves into its download folder):", suggested);
+  if (typed === null) return null;
+  return {name: withExt(typed, ext) || suggested};
+}
+
+async function writeTarget(target, blob) {
+  if (target.handle) {
+    const out = await target.handle.createWritable();
+    await out.write(blob);
+    await out.close();
+  } else {
+    saveBlob(blob, target.name);
+  }
+}
+
+function canvasToJPEG(canvas, quality = 0.92) {
+  const raw = atob(canvas.toDataURL("image/jpeg", quality).split(",")[1]);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+function pdfFromJPEG(jpegBytes, pxW, pxH, cssW, cssH) {
+  return pdfFromJPEGs([{bytes: jpegBytes, pxW, pxH, cssW, cssH}]);
+}
+
+function pdfFromJPEGs(pages) {
+  // A PDF holding one JPEG per page, written by hand: PDF reads JPEG natively
+  // through DCTDecode, so no encoder is needed. Each page is sized from CSS
+  // pixels, so a 2x canvas does not produce a page twice the sensible size;
+  // the image itself keeps its full resolution.
+  const enc = str => Uint8Array.from([...str].map(c => c.charCodeAt(0) & 0xff));
+  const parts = [];
+  let length = 0;
+  const push = chunk => {
+    const bytes = typeof chunk === "string" ? enc(chunk) : chunk;
+    parts.push(bytes); length += bytes.length; return length;
+  };
+  const offsets = [0];
+
+  push("%PDF-1.4\n");
+  const obj = (n, body) => { offsets[n] = length; push(`${n} 0 obj\n${body}\nendobj\n`); };
+
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] `
+       + `/Count ${pages.length} >>`);
+
+  pages.forEach((pg, i) => {
+    const ptW = ((pg.cssW || pg.pxW) * 72 / 96).toFixed(2);
+    const ptH = ((pg.cssH || pg.pxH) * 72 / 96).toFixed(2);
+    const pageN = 3 + i * 3, contentN = 4 + i * 3, imageN = 5 + i * 3;
+    obj(pageN, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] `
+             + `/Resources << /XObject << /Im0 ${imageN} 0 R >> >> /Contents ${contentN} 0 R >>`);
+    const content = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
+    obj(contentN, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+
+    offsets[imageN] = length;
+    push(`${imageN} 0 obj\n<< /Type /XObject /Subtype /Image `
+       + `/Width ${pg.pxW} /Height ${pg.pxH} `
+       + `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `
+       + `/Length ${pg.bytes.length} >>\nstream\n`);
+    push(pg.bytes);
+    push("\nendstream\nendobj\n");
+  });
+
+  const count = 2 + pages.length * 3;
+  const xref = length;
+  let table = `xref\n0 ${count + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= count; i++) table += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  push(table);
+  push(`trailer\n<< /Size ${count + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+
+  const out = new Uint8Array(length);
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return new Blob([out], {type: "application/pdf"});
+}
+
+function exportName(label, ext) {
+  const guide = (LAST && LAST.params && LAST.params.queries[0])
+    ? LAST.params.queries[0].sequence.slice(0, 20) : "search";
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${guide}-${slug}.${ext}`;
+}
+
+async function exportCard(card, label, format, button) {
+  card.querySelectorAll(".exporterr").forEach(el => el.remove());
+  const target = await pickSaveTarget(exportName(label, format));
+  if (!target) return;
+  const buttons = card.querySelectorAll(".exports button");
+  card.querySelectorAll(".exporterr").forEach(el => el.remove());
+  buttons.forEach(b => b.disabled = true);
+  const was = button.textContent;
+  button.textContent = "…";
+  card.classList.add("exporting");
+  try {
+    const canvas = await cardToCanvas(card);
+    if (format === "png") {
+      const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      await writeTarget(target, blob);
+    } else {
+      await writeTarget(target, pdfFromJPEG(canvasToJPEG(canvas), canvas.width, canvas.height,
+                                            +canvas.dataset.cssWidth, +canvas.dataset.cssHeight));
+    }
+  } catch (err) {
+    alertInline(card, "Could not export this card: " + err.message);
+  } finally {
+    card.classList.remove("exporting");
+    button.textContent = was;
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+const REPORT_ROWS = 20;
+
+function toggleReportOptions() {
+  const box = $("reportopts");
+  const button = $("reportpdf");
+  if (box.firstChild) {
+    box.innerHTML = "";
+    button.textContent = "Export full report (PDF)…";
+    return;
+  }
+  const cards = reportCards();
+  const total = LAST ? LAST.hits.length : 0;
+  box.innerHTML = `<div class="reportopts">
+    <h4>What goes in the report</h4>
+    <div class="cols">${cards.map((c, i) =>
+      `<label><input type="checkbox" data-card="${i}" checked>
+        ${esc((c.querySelector("h3") || {}).textContent || "section")}</label>`).join("")}</div>
+    <div class="row">
+      <span class="hint">Sites in the table</span>
+      <select id="reportrows">
+        ${[20, 50, 100].map(n => `<option value="${n}"${n === REPORT_ROWS ? " selected" : ""}>Top ${n}, best ranked first</option>`).join("")}
+        <option value="all">All ${total.toLocaleString()} sites — may be too large for a page</option>
+      </select>
+    </div>
+    <div class="row">
+      <span class="hint">File name</span>
+      <input id="reportname" type="text" spellcheck="false" style="width:300px"
+             value="${esc(exportName("report", "pdf"))}">
+    </div>
+    <div class="hint" style="margin-top:4px">${CAN_PICK_FOLDER
+      ? "Export PDF opens a Save window where you can still change the name and pick the folder."
+      : "This browser saves into its download folder. To pick a folder, use Chrome or Edge, "
+        + "or turn on \u201cAsk where to save each file\u201d in the browser\u2019s download settings."}</div>
+    <div class="row">
+      <button class="primary" id="reportgo" style="width:auto">Export PDF…</button>
+      <button class="ghost" id="reportcancel">Cancel</button>
+      <span class="hint">One page per section. Download CSV has every site.</span>
+    </div>
+  </div>`;
+  button.textContent = "Hide export options";
+  box.querySelector("#reportcancel").onclick = toggleReportOptions;
+  box.querySelector("#reportgo").onclick = async () => {
+    const picked = [...box.querySelectorAll("input[data-card]")]
+      .filter(i => i.checked).map(i => cards[+i.dataset.card]);
+    const rows = box.querySelector("#reportrows").value;
+    const go = box.querySelector("#reportgo");
+    box.querySelectorAll(".exporterr").forEach(el => el.remove());
+    if (!picked.length) return alertInline(go.closest(".reportopts"),
+      "Could not export the report: nothing is selected");
+    const name = withExt(box.querySelector("#reportname").value, "pdf")
+      || exportName("report", "pdf");
+    const target = await pickSaveTarget(name);
+    if (!target) return;
+    box.querySelector("#reportname").value = target.name;
+    exportReport(go, picked, rows === "all" ? null : +rows, target);
+  };
+}
+
+function reportCards() {
+  return [...$("main").querySelectorAll(".card")].filter(c => c.getClientRects().length);
+}
+
+async function exportReport(button, cards, rowLimit, target) {
+  // the chosen cards, in screen order, as one PDF with a page per card. The
+  // site table is cut to a top slice unless every row was asked for, because
+  // the full table runs to tens of thousands of pixels and belongs in the CSV
+  const panel = button.closest(".reportopts") || button.parentNode;
+  panel.querySelectorAll(".exporterr").forEach(el => el.remove());
+  const wrap = $("tablewrap");
+  const tableCard = wrap ? wrap.closest(".card") : null;
+  const cutting = tableCard && cards.includes(tableCard) && rowLimit;
+  const toolbar = cutting ? tableCard.querySelector(".toolbar") : null;
+  const toolbarWas = toolbar ? toolbar.style.display : null;
+  const was = button.textContent;
+  button.disabled = true;
+  try {
+    if (!cards.length) throw new Error("nothing is selected");
+    if (cutting) {
+      // on-target first, then the best-ranked off-targets: the same weighted
+      // order as the shortlist, so "top" means one thing in this app
+      const rows = LAST.hits.filter(isOnTarget)
+        .concat(rankHits(LAST.hits, LAST.params)).slice(0, rowLimit);
+      const total = LAST.hits.length;
+      renderTable(rows, total > rows.length
+        ? `Top ${rows.length} of ${total.toLocaleString()} sites, ranked by weighted `
+          + `difference, on-target first. Download the CSV for every site.`
+        : `All ${total.toLocaleString()} sites, ranked by weighted difference, on-target first.`);
+      if (toolbar) toolbar.style.display = "none";
+    }
+    // lay every page out first, so an oversized table is reported at once
+    // instead of after minutes of rendering that gets thrown away
+    button.textContent = "Measuring…";
+    for (const card of cards) {
+      const size = measureCard(card);
+      checkExportSize(size.w, size.h);
+    }
+    const pages = [];
+    for (const card of cards) {
+      button.textContent = `Building page ${pages.length + 1} of ${cards.length}…`;
+      const canvas = await cardToCanvas(card);
+      pages.push({bytes: canvasToJPEG(canvas), pxW: canvas.width, pxH: canvas.height,
+                  cssW: +canvas.dataset.cssWidth, cssH: +canvas.dataset.cssHeight});
+    }
+    await writeTarget(target, pdfFromJPEGs(pages));
+  } catch (err) {
+    alertInline(panel, "Could not export the report: " + err.message);
+  } finally {
+    if (toolbar) toolbar.style.display = toolbarWas;
+    if (cutting) renderTable();
+    button.textContent = was;
+    button.disabled = false;
+  }
+}
+
+function alertInline(card, message) {
+  let note = card.querySelector(".exporterr");
+  if (!note) {
+    note = document.createElement("div");
+    note.className = "hint exporterr";
+    note.style.color = "var(--bad)";
+    card.appendChild(note);
+  }
+  note.textContent = message;
+}
+
+function addExportButtons(root) {
+  root.querySelectorAll(".card").forEach(card => {
+    if (card.querySelector(".exports")) return;
+    const heading = card.querySelector("h3");
+    const label = heading ? heading.textContent.trim() : "results";
+    const box = document.createElement("div");
+    box.className = "exports";
+    for (const format of ["png", "pdf"]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = format.toUpperCase();
+      b.title = `Save this ${label.toLowerCase()} as ${format.toUpperCase()}`;
+      b.onclick = () => exportCard(card, label, format, b);
+      box.appendChild(b);
+    }
+    card.appendChild(box);
+  });
+}
+
+// ----------------------------------------------------------------- wire --
+initPresets();
+["guides", "pam", "pamside"].forEach(id => $(id).addEventListener("input", updatePattern));
+$("pamside").addEventListener("change", updatePattern);
+$("genome").onchange = renderGenomeStatus;
+$("gpath").onchange = () => {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (g) { g.path = $("gpath").value.trim(); saveGenomes(); }
+};
+$("ggtf").onchange = () => {
+  const g = GENOMES.find(x => x.id === $("genome").value);
+  if (g) { g.gtf = $("ggtf").value.trim(); saveGenomes(); }
+};
+["dnab", "rnab"].forEach(id => $(id).addEventListener("change", updateBulgeHint));
+["mm", "pen"].forEach(id => $(id).addEventListener("input", updateBulgeHint));
+updateBulgeHint();
+$("run").onclick = run;
+$("stop").onclick = stopRun;
+loadConfig().then(updatePattern);
+</script>
+</body>
+</html>
