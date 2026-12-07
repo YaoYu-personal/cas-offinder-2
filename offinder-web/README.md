@@ -26,7 +26,19 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   Cas-OFFinder pattern and query lines for you, so you never write the input file
   by hand.
 * **Guides** — one protospacer per line, without the PAM. They must all be the
-  same length, which is a Cas-OFFinder requirement.
+  same length, which is a Cas-OFFinder requirement. Many guides run together in
+  the same passes over the genome, so a list costs little more than one guide.
+* **Pasting from a spreadsheet** — select the ID and sequence columns in Excel,
+  Google Sheets or Numbers and paste the block straight into the guide box. The
+  app reads a two-column row in either order, skips a header row, ignores
+  quotes and stray whitespace, and accepts tab, comma or semicolon separated
+  rows. `U` is read as `T`. A row that holds no DNA sequence is reported by its
+  line number rather than dropped silently, a repeated ID is numbered, and a
+  sequence listed twice is searched once. A guide given without an ID keeps
+  showing its sequence, as before. Each guide's ID then travels with its sites
+  into the table (its own sortable, filterable **Guide** column), the shortlist,
+  the alignment view, the specificity table, the CSV (a `guide_id` column) and
+  every PDF.
 * **DNA and RNA bulges** — 1 nt by default, 2 nt available, or off. A DNA bulge is an extra base
   in the genome relative to the guide; an RNA bulge is an extra base in the guide
   that the genome lacks. Cas-OFFinder itself has no bulge support, so the app
@@ -109,7 +121,9 @@ It opens http://127.0.0.1:8765 in your browser. Ctrl+C in the terminal stops it.
   CSV) asks where to save. In Chrome and Edge this is the system Save window,
   so you pick both the name and the folder, and the next export starts in the
   folder you used last. The report panel also has a File name box, prefilled
-  as `<guide>-report.pdf`. Firefox and Safari cannot pick a folder from a web
+  as `<guide>-report.pdf` for a single guide, using its ID when it has one, and
+  as `<n>-guides-report.pdf` for a list, rather than naming the whole run after
+  whichever guide happens to be first. Firefox and Safari cannot pick a folder from a web
   page: they ask for a name and save into the browser's download folder,
   unless the browser is set to ask where to save each file.
 * **Results** — a summary (on-target, 1–2 mismatch, 3+ mismatch counts), a

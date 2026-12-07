@@ -196,9 +196,11 @@
 
     <h2>Guides</h2>
     <div class="field">
-      <label for="guides">One protospacer per line, without PAM</label>
-      <textarea id="guides" spellcheck="false" placeholder="GGCCGACCTGTCGCTGACGC&#10;CGCCAGCGTCAGCGACAGGT"></textarea>
+      <label for="guides">One guide per line, without PAM — a sequence on its own, or an
+        ID and a sequence pasted straight from a spreadsheet</label>
+      <textarea id="guides" spellcheck="false" placeholder="HEK293-site2&#9;GAACACAAAGCATAGACTGC&#10;EMX1&#9;GAGTCCGAGCAGAAGAAGAA"></textarea>
       <div class="hint" id="guidehint"></div>
+      <div class="hint" id="guideerr" style="color:var(--bad)"></div>
     </div>
     <div class="row field">
       <div>
@@ -285,21 +287,114 @@ function initPresets() {
   $("pam").value = "NGG";
 }
 
+// A pasted spreadsheet block arrives as one line per row, with the cells
+// separated by tabs. Accept that, plain sequences, comma or semicolon
+// separated rows, and a header row, and say which line is wrong when one is.
+const DNA_ONLY = /^[ACGTU]+$/;
+const HEADER_WORDS = /\b(id|name|guide|target|sequence|seq|spacer|protospacer|gene|label)\b/i;
+
+function splitCells(line) {
+  // a block pasted from a spreadsheet is tab-separated, and a cell holding a
+  // comma comes through quoted: split on tabs alone when there are tabs, and
+  // never inside quotes otherwise
+  const cells = (line.includes("\t") ? line.split("\t") : splitUnquoted(line))
+    .map(cleanCell).filter(c => c.length);
+  if (cells.length > 1) return cells;
+  // a single space is only a separator when it leaves something sequence-like
+  const bits = line.split(/\s+/).map(cleanCell).filter(c => c.length);
+  return bits.length > 1 && bits.some(isSequence) ? bits : cells;
+}
+
+function splitUnquoted(line) {
+  const out = [];
+  let cell = "", quote = "";
+  for (const c of line) {
+    if (quote) { if (c === quote) quote = ""; else cell += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "," || c === ";" || c === "\t") { out.push(cell); cell = ""; }
+    else cell += c;
+  }
+  out.push(cell);
+  return out.length > 1 ? out : line.split(/\s{2,}/);
+}
+
+function cleanCell(cell) {
+  return cell.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
+function isSequence(cell) {
+  const s = cell.replace(/\s+/g, "").toUpperCase();
+  return s.length >= 12 && DNA_ONLY.test(s);
+}
+
+function parseGuides(text) {
+  const rows = [], errors = [];
+  const seen = new Map();
+  (text || "").split(/\r?\n/).forEach((raw, i) => {
+    const line = i + 1;
+    if (!raw.trim()) return;
+    const cells = splitCells(raw);
+    if (!cells.length) return;
+    const seqAt = cells.findIndex(isSequence);
+    if (seqAt < 0) {
+      // a header row, or a row whose sequence cell is not a sequence
+      if (!rows.length && cells.some(c => HEADER_WORDS.test(c))) return;
+      const candidate = cells.slice().sort((a, b) => b.length - a.length)[0] || "";
+      errors.push(`Line ${line}: no DNA sequence — `
+        + (candidate.length >= 12
+           ? `“${candidate.slice(0, 24)}” has letters other than A, C, G and T`
+           : `the longest cell is only ${candidate.length} character${candidate.length === 1 ? "" : "s"}`));
+      return;
+    }
+    const seq = cells[seqAt].replace(/\s+/g, "").toUpperCase().replace(/U/g, "T");
+    let id = cells.filter((_, j) => j !== seqAt).join(" ").trim();
+    const auto = !id;
+    if (auto) id = `Guide ${rows.length + 1}`;
+    if (seen.has(id)) {
+      // two rows carrying one ID would be indistinguishable in the results
+      const n = seen.get(id) + 1;
+      seen.set(id, n);
+      errors.push(`Line ${line}: ID “${id}” is used twice — the second is shown as “${id} (${n})”`);
+      id = `${id} (${n})`;
+    } else {
+      seen.set(id, 1);
+    }
+    rows.push({id, seq, line, auto});
+  });
+  // the same sequence twice would search twice and score once
+  const bySeq = new Map();
+  rows.forEach(r => bySeq.set(r.seq, (bySeq.get(r.seq) || 0) + 1));
+  const dupes = [...bySeq.entries()].filter(([, n]) => n > 1).map(([q]) => q);
+  dupes.forEach(q => errors.push(`The sequence ${q} appears more than once — only the first is searched`));
+  const unique = [], used = new Set();
+  rows.forEach(r => { if (!used.has(r.seq)) { used.add(r.seq); unique.push(r); } });
+  return {rows: unique, errors};
+}
+
 function guideList() {
-  return $("guides").value.split(/\r?\n/).map(s => s.trim().toUpperCase())
-    .filter(s => s.length > 0);
+  return parseGuides($("guides").value).rows;
 }
 
 function updatePattern() {
-  const guides = guideList();
+  const parsed = parseGuides($("guides").value);
+  const entries = parsed.rows;
+  const guides = entries.map(r => r.seq);
+  // only IDs the person actually typed are carried through; a row with no ID
+  // keeps showing its sequence, as it always has
+  const ids = {};
+  entries.forEach(r => { if (!r.auto) ids[r.seq] = r.id; });
+  const named = Object.keys(ids).length > 0;
+  $("guideerr").innerHTML = parsed.errors.map(esc).join("<br>");
   const pam = ($("pam").value || "").toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
   const side = $("pamside").value;
   const lens = [...new Set(guides.map(g => g.length))];
   const len = lens.length === 1 ? lens[0] : (lens.length === 0 ? 20 : null);
 
   if (len === null) {
+    const odd = entries.filter(r => r.seq.length !== mode(lens, guides))
+      .map(r => `${r.id} (${r.seq.length} nt)`).slice(0, 4).join(", ");
     $("patternbox").innerHTML = `<span style="color:var(--bad)">Guides have different lengths (${lens.join(", ")}). Cas-OFFinder needs them all the same length.</span>`;
-    $("guidehint").textContent = `${guides.length} guides, mixed lengths`;
+    $("guidehint").textContent = `${guides.length} guides, mixed lengths — ${odd}`;
     return null;
   }
   const ns = "N".repeat(len);
@@ -309,9 +404,20 @@ function updatePattern() {
     : `<span class="pam">${pam}</span>${ns}`;
   $("patternbox").innerHTML = html + ` <span class="badge">${pattern.length} nt</span>`;
   $("guidehint").textContent = guides.length
-    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt each`
+    ? `${guides.length} guide${guides.length > 1 ? "s" : ""}, ${len} nt${guides.length > 1 ? " each" : ""}`
+      + (named ? ", named" : "")
     : "";
-  return {pattern, len, pam, side, guides};
+  return {pattern, len, pam, side, guides, ids, entries};
+}
+
+function mode(lens, guides) {
+  // the length most of the guides share, so the odd ones out can be named
+  let best = lens[0], bestN = 0;
+  lens.forEach(l => {
+    const n = guides.filter(g => g.length === l).length;
+    if (n > bestN) { best = l; bestN = n; }
+  });
+  return best;
 }
 
 function updateBulgeHint() {
@@ -407,7 +513,13 @@ async function loadConfig() {
 // ------------------------------------------------------------------ run --
 async function run() {
   const p = updatePattern();
-  if (!p) return;
+  if (!p) {
+    // updatePattern has already explained in the sidebar, but the button is
+    // what was clicked, so say it here too rather than doing nothing
+    $("runhint").innerHTML = '<span style="color:var(--bad)">The guides are not all the same '
+      + 'length. Cas-OFFinder needs one length per run — see the guide box.</span>';
+    return;
+  }
   if (!p.guides.length) { $("runhint").textContent = "Enter at least one guide."; return; }
   const g = GENOMES.find(x => x.id === $("genome").value);
   const body = {
@@ -420,6 +532,7 @@ async function run() {
     pam_side: p.side,
     gtf: (g && g.gtf) || "",
     guides: p.guides,
+    guide_ids: p.ids,
     bulge_penalty: parseInt($("pen").value || "1", 10),
     dna_bulge: parseInt($("dnab").value, 10),
     rna_bulge: parseInt($("rnab").value, 10)
@@ -483,6 +596,9 @@ function poll(job, body, genomeName) {
     }
     $("runstate").textContent = `Finished — ${d.hits.length} sites`;
     LAST = {hits: d.hits, params: body, genome: genomeName, scores: d.scores || null};
+    // carry each guide's ID onto its sites, so the table can show it, sort by
+    // it and filter on it like any other column
+    d.hits.forEach(h => { h.guide_id = guideIdOf(h, body); });
     // with scores, the highest CFD is the row that matters, not the lowest MM
     SORT = (d.scores && d.scores.applicable) ? {key: "cfd", dir: -1}
                                              : {key: "mismatches", dir: 1};
@@ -637,8 +753,10 @@ function scoreCard(hits, params) {
       ${keys.map(q => {
         const sc = guides[q];
         const num = (v, d) => (v === null || v === undefined) ? "—" : v.toFixed(d);
+        const id = (LAST.params.guide_ids || {})[q] || "";
         return `<tr>
-          <td class="seq">${esc(q)}</td>
+          <td>${id ? `<b>${esc(id)}</b><br><span class="seq" style="color:var(--muted)">${esc(q)}</span>`
+                   : `<span class="seq">${esc(q)}</span>`}</td>
           <td class="num">${(sc.offtargets || 0).toLocaleString()}</td>
           <td class="num" style="color:${specColor(sc.mit_specificity)};font-weight:600">${num(sc.mit_specificity, 1)}</td>
           <td class="num" style="color:${specColor(sc.cfd_specificity)};font-weight:600">${num(sc.cfd_specificity, 1)}</td>
@@ -670,6 +788,25 @@ function guideOf(h, params) {
   // fall back to the query with its PAM padding stripped
   const P = params.pam.length;
   return params.pam_side === "3" ? h.query.slice(0, h.query.length - P) : h.query.slice(P);
+}
+
+function guideIdOf(h, params) {
+  const ids = params.guide_ids || {};
+  return ids[guideOf(h, params)] || "";
+}
+
+function namedGuides(params) {
+  return Object.values(params.guide_ids || {}).some(id => id && !/^Guide \d+$/.test(id));
+}
+
+// a Guide column earns its place once there is more than one guide, or once
+// the guides carry names of their own
+function showGuideColumn(params) {
+  return (params.guides || []).length > 1 || namedGuides(params);
+}
+
+function guideTag(h, params) {
+  return guideIdOf(h, params) || guideOf(h, params);
 }
 
 // Columns of the view, in display order: the PAM sits where the nuclease puts it.
@@ -791,8 +928,12 @@ function alignCard(top, onTarget, params) {
       return `<div class="alnrow"><div class="alnseq">${alnCells(cols, ins, params, false, refCells)}</div>
         <div class="alnmeta">${alnMeta(h, params)}</div></div>`;
     }).join("");
-    return `<div class="alnblock">${groups.length > 1
-      ? `<div class="alnguide">Guide <b>${esc(grp.guide)}</b></div>` : ""}${head}${ref}${rows}</div>`;
+    const id = (params.guide_ids || {})[grp.guide] || "";
+    const label = id
+      ? `<b>${esc(id)}</b> <span class="seq" style="color:var(--muted)">${esc(grp.guide)}</span>`
+      : `<b>${esc(grp.guide)}</b>`;
+    return `<div class="alnblock">${(groups.length > 1 || id)
+      ? `<div class="alnguide">Guide ${label}</div>` : ""}${head}${ref}${rows}</div>`;
   }).join("");
 
   return `
@@ -833,6 +974,7 @@ function renderResults() {
   const onTarget = hits.filter(isOnTarget);
   const top = ranked.slice(0, 8);
 
+  const withGuideTop = showGuideColumn(params);
   const shortlist = `
     <div class="card">
       <h3>Most plausible off-targets</h3>
@@ -843,9 +985,10 @@ function renderResults() {
         : `Ranked by weighted difference (a mismatch costs 1, a bulge its penalty per nt), then canonical NGG PAM, then gene context.
            A site with few mismatches, an NGG PAM and mismatches away from the seed is the one to verify.`}</div>
       ${onTarget.length ? `<div class="hint" style="margin-bottom:10px">On-target: ${onTarget.map(h =>
-          `<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
+          `${withGuideTop ? `${esc(guideTag(h, params))} at ` : ""}<b>${esc(h.chrom)}:${h.position.toLocaleString()}</b> ${h.strand}${annotated ? ` · ${esc(geneLabel(h))} (${h.feature})` : ""}`).join(", ")}</div>` : ""}
       ${top.length ? "" : '<div class="hint">No off-target sites at this stringency.</div>'}
       <div class="tablewrap" style="max-height:none${top.length ? "" : ";display:none"}"><table><thead><tr>
+        ${withGuideTop ? '<th style="cursor:default">Guide</th>' : ""}
         <th style="cursor:default">Site</th><th style="cursor:default">MM</th>
         ${scored() ? '<th style="cursor:default">CFD</th><th style="cursor:default">MIT</th>' : ""}
         <th style="cursor:default">PAM</th><th style="cursor:default">Seed MM</th>
@@ -853,6 +996,7 @@ function renderResults() {
         ${annotated ? '<th style="cursor:default">Gene</th><th style="cursor:default">Region</th>' : ""}
         </tr></thead><tbody>
         ${top.map(h => `<tr>
+          ${withGuideTop ? `<td>${esc(guideTag(h, params))}</td>` : ""}
           <td>${esc(h.chrom)}:${h.position.toLocaleString()} ${h.strand}</td>
           <td class="num">${h.mismatches}</td>
           ${scored() ? cfdCell(h) + mitCell(h) : ""}
@@ -930,7 +1074,8 @@ function filteredHits() {
   return hits.filter(h => {
     if (FILTER.maxmm !== null && h.mismatches > FILTER.maxmm) return false;
     if (FILTER.text) {
-      const s = (h.chrom + " " + h.query + " " + h.sequence).toLowerCase();
+      const s = (h.chrom + " " + h.query + " " + h.sequence
+                 + " " + (h.guide_id || "")).toLowerCase();
       if (!s.includes(FILTER.text)) return false;
     }
     return true;
@@ -950,8 +1095,10 @@ function renderTable(rowsOverride, note) {
   const params = LAST.params;
   const [gs, ge] = guideRegion(null, params);
   const annotated = LAST.hits.some(h => h.feature);
-  const head = [["chrom", "Sequence"], ["position", "Position"], ["strand", "Strand"],
+  const head = [["chrom", "Chromosome"], ["position", "Position"], ["strand", "Strand"],
                 ["sequence", "Matched site"], ["mismatches", "MM"]];
+  const withGuide = showGuideColumn(params);
+  if (withGuide) head.unshift(["guide_id", "Guide"]);
   const hasBulge = LAST.hits.some(h => h.bulge_type);
   if (scored()) head.push(["cfd", "CFD"], ["mit", "MIT"]);
   if (hasBulge) head.push(["bulge_size", "Bulge"]);
@@ -960,6 +1107,7 @@ function renderTable(rowsOverride, note) {
   $("tablewrap").innerHTML = `<table><thead><tr>${head.map(([k, label]) =>
       `<th data-k="${k}">${label}${SORT.key === k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
     <tbody>${shown.map(h => `<tr>
+      ${withGuide ? `<td>${esc(guideTag(h, params))}</td>` : ""}
       <td>${esc(h.chrom)}</td>
       <td class="num">${h.position.toLocaleString()}</td>
       <td>${h.strand}</td>
@@ -987,6 +1135,12 @@ function seqHTML(h, gs, ge) {
   }).join("");
 }
 
+function csvCell(value) {
+  // an ID typed in a spreadsheet can hold a comma or a quote
+  const s = String(value === null || value === undefined ? "" : value);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
 
 async function downloadCSV() {
@@ -996,12 +1150,13 @@ async function downloadCSV() {
   const rows = filteredHits();
   const params = LAST.params;
   const annotated = LAST.hits.some(h => h.feature);
-  const header = ["guide", "chromosome", "position_0based", "strand", "matched_sequence",
+  const header = ["guide_id", "guide", "chromosome", "position_0based", "strand", "matched_sequence",
                   "mismatches", "pam", "pam_class", "seed_mismatches",
                   "bulge_type", "bulge_size", "bulge_position", "weighted_score"]
                  .concat(scored() ? ["cfd_score", "mit_score"] : [])
                  .concat(annotated ? ["gene", "region", "nearest_gene", "distance_bp"] : []);
-  const body = rows.map(h => [h.query, h.chrom, h.position, h.strand, h.sequence, h.mismatches,
+  const body = rows.map(h => [csvCell(guideIdOf(h, params)),
+      guideOf(h, params), h.chrom, h.position, h.strand, h.sequence, h.mismatches,
       pamRegion(h, params), pamClass(h, params), seedMismatches(h, params),
       h.bulge_type || "", h.bulge_size || 0,
       h.bulge_position === null || h.bulge_position === undefined ? "" : h.bulge_position,
@@ -1404,10 +1559,17 @@ function pdfFromJPEGs(pages) {
 }
 
 function exportName(label, ext) {
-  const guide = (LAST && LAST.params && LAST.params.queries[0])
-    ? LAST.params.queries[0].sequence.slice(0, 20) : "search";
-  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `${guide}-${slug}.${ext}`;
+  const params = (LAST && LAST.params) || null;
+  const guides = (params && params.guides) || [];
+  const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  let stem = "search";
+  if (guides.length === 1) {
+    // one guide: its ID if it has one, else the sequence, as before
+    stem = slug((params.guide_ids || {})[guides[0]] || guides[0]) || "search";
+  } else if (guides.length > 1) {
+    stem = `${guides.length}-guides`;
+  }
+  return `${stem}-${slug(label)}.${ext}`;
 }
 
 async function exportCard(card, label, format, button) {
